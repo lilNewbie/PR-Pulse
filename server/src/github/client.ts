@@ -98,3 +98,23 @@ export async function updateHookEvents(
     body: JSON.stringify({ events }),
   })
 }
+
+// A text file from the repo's default branch (contents API), or null when the file doesn't exist.
+// Any other failure throws GitHubError (status 0 when GitHub never answered).
+export async function getFileText(
+  token: string,
+  owner: string,
+  name: string,
+  path: string,
+): Promise<string | null> {
+  let res: Response
+  try {
+    res = await githubFetch(token, `/repos/${owner}/${name}/contents/${path}`)
+  } catch (err) {
+    if (err instanceof GitHubError && err.status === 404) return null
+    throw err
+  }
+  const data = (await res.json()) as { type?: string; content?: string; encoding?: string }
+  if (data.type !== 'file' || typeof data.content !== 'string') return null
+  return data.encoding === 'base64' ? Buffer.from(data.content, 'base64').toString('utf8') : data.content
+}

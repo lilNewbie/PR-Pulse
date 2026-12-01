@@ -4,6 +4,7 @@ import { Navigate, NavLink } from 'react-router-dom'
 import type { BottleneckResponse, ReviewerLoad } from 'shared'
 import { apiFetch, ApiClientError } from '../api/client'
 import { useMe } from '../hooks/useMe'
+import OwnershipDrift from '../components/OwnershipDrift'
 
 export const LEAD_ONLY_MESSAGE = 'Only a Lead can view team bottlenecks'
 
@@ -230,6 +231,8 @@ export default function Team() {
       ) : (
         <p className="text-muted">Loading team bottlenecks…</p>
       )}
+      {/* Each section below loads on its own; one failing doesn't break the page. */}
+      {isLead && <OwnershipDrift repoId={repoId} />}
     </section>
   )
 }
