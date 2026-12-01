@@ -24,14 +24,46 @@ export function directoryOf(path: string): string {
 const directorySql = (path: string) =>
   `CASE WHEN strpos(${path}, '/') = 0 THEN '/' ELSE COALESCE(NULLIF(regexp_replace(${path}, '/[^/]*$', ''), ''), '/') END`
 
-// For each changed file of each open, non-draft PR the user can access and didn't author, the eligible touchers
-// are committers to that file who are members of the repo's team with role reviewer or lead, aren't the PR's
-// author and aren't bots (US-11 AC4, AC5; DR-03). Of the 3 most recent distinct eligible touchers, the suggested
-// reviewer is the one with the fewest open requests; ties go to the most recent (US-19, design-extension 4.1).
-// A toucher who dismissed the file's directory in that repo within DISMISS_DAYS isn't eligible for it, so the
-// next eligible toucher can win instead (US-20, design-extension 4.2). A busy user (users.github_busy, mirrored from
-// GitHub by the sync) isn't eligible either (US-25, design-next 5.4). Returns the files where the reviewer is
-// this user.
+// SQL: the suggested reviewer for one changed file (US-19, design-extension 4.1), as a LATERAL subquery.
+// `pr` must alias a row with repo_id, team_id and author_github_id; `file` a pr_files row; the query must define the
+// shared `load` CTE. Eligible touchers are committers to the file who are members of the repo's team with role
+// reviewer or lead, aren't the PR's author, aren't bots (DR-03) and haven't dismissed the file's directory in the last
+// DISMISS_DAYS (US-20). Of the 3 most recent, the one with the fewest open requests wins; ties go to the most recent.
+// Busy users (US-25) are left out of reviewer-side suggestions but kept for author-side candidates, which list them
+// last instead (design-next 5.4). Returns user_id, github_id, login, busy, committed_at and open_requests.
+function winnerOf(pr: string, file: string, o: { busyEligible: boolean }): string {
+  return `(
+       SELECT recent.user_id, recent.github_id, recent.login, recent.busy, recent.committed_at,
+         COALESCE(l.open_requests, 0) AS open_requests
+       FROM (
+         SELECT u.id AS user_id, u.github_id, u.login, u.github_busy AS busy, MAX(ft.committed_at) AS committed_at
+         FROM file_touches ft
+         JOIN users u ON lower(u.login) = lower(ft.author_login)
+         JOIN members m ON m.user_id = u.id AND m.team_id = ${pr}.team_id AND m.role IN ('reviewer', 'lead')
+         WHERE ft.repo_id = ${pr}.repo_id
+           AND ft.path = ${file}.path
+           AND ft.author_login NOT LIKE '%[bot]'
+           AND u.github_id <> ${pr}.author_github_id
+           ${o.busyEligible ? '' : 'AND u.github_busy = false'}
+           AND NOT EXISTS (
+             SELECT 1 FROM suggestion_feedback sf
+             WHERE sf.user_id = u.id
+               AND sf.repo_id = ${pr}.repo_id
+               AND sf.directory = ${directorySql(`${file}.path`)}
+               AND sf.dismissed_at > now() - make_interval(days => ${DISMISS_DAYS})
+           )
+         GROUP BY u.id, u.github_id, u.login, u.github_busy
+         ORDER BY committed_at DESC, u.id
+         LIMIT 3
+       ) recent
+       LEFT JOIN load l ON l.reviewer_github_id = recent.github_id
+       ORDER BY COALESCE(l.open_requests, 0), recent.committed_at DESC, recent.user_id
+       LIMIT 1
+     )`
+}
+
+// For each changed file of each open, non-draft PR the user can access and didn't author, the suggested reviewer
+// under winnerOf (US-11, US-19, US-20; busy users excluded, US-25). Returns the files where the reviewer is this user.
 //
 // Open requests come from the shared LOAD_CTE (design-extension 1), counted once for all candidates and limited to
 // the caller's repo_access; its $1 is this query's $1, the caller's user id.
@@ -64,33 +96,7 @@ export async function listSuggestionRows(userId: number): Promise<SuggestionRow[
        winner.open_requests
      FROM candidates c
      JOIN pr_files f ON f.pr_id = c.id
-     CROSS JOIN LATERAL (
-       SELECT recent.user_id, recent.committed_at, COALESCE(l.open_requests, 0) AS open_requests
-       FROM (
-         SELECT u.id AS user_id, u.github_id, MAX(ft.committed_at) AS committed_at
-         FROM file_touches ft
-         JOIN users u ON lower(u.login) = lower(ft.author_login)
-         JOIN members m ON m.user_id = u.id AND m.team_id = c.team_id AND m.role IN ('reviewer', 'lead')
-         WHERE ft.repo_id = c.repo_id
-           AND ft.path = f.path
-           AND ft.author_login NOT LIKE '%[bot]'
-           AND u.github_id <> c.author_github_id
-           AND u.github_busy = false
-           AND NOT EXISTS (
-             SELECT 1 FROM suggestion_feedback sf
-             WHERE sf.user_id = u.id
-               AND sf.repo_id = c.repo_id
-               AND sf.directory = ${directorySql('f.path')}
-               AND sf.dismissed_at > now() - make_interval(days => ${DISMISS_DAYS})
-           )
-         GROUP BY u.id, u.github_id
-         ORDER BY committed_at DESC, u.id
-         LIMIT 3
-       ) recent
-       LEFT JOIN load l ON l.reviewer_github_id = recent.github_id
-       ORDER BY COALESCE(l.open_requests, 0), recent.committed_at DESC, recent.user_id
-       LIMIT 1
-     ) winner
+     CROSS JOIN LATERAL ${winnerOf('c', 'f', { busyEligible: false })} winner
      LEFT JOIN users author ON author.github_id = c.author_github_id
      WHERE winner.user_id = $1
      ORDER BY winner.committed_at DESC, c.id, f.path`,
@@ -127,4 +133,58 @@ export async function upsertDismissal(userId: number, repoId: number, directory:
      ON CONFLICT (user_id, repo_id, directory) DO UPDATE SET dismissed_at = now()`,
     [userId, repoId, directory],
   )
+}
+
+// ---- Who to ask (US-26, design-next 5.5) ----
+
+// One row per changed file of the PR that has a suggested reviewer: the file and who wins it.
+export interface CandidateFileRow {
+  path: string
+  login: string
+  busy: boolean
+  committed_at: Date
+  open_requests: number
+  already_requested: boolean
+}
+
+export interface CandidateTarget {
+  author_github_id: string
+  accessible: boolean
+}
+
+// The PR's author and whether the caller can access its repo. Null when the PR doesn't exist.
+export async function findCandidateTarget(userId: number, prId: number): Promise<CandidateTarget | null> {
+  const { rows } = await pool.query<CandidateTarget>(
+    `SELECT p.author_github_id,
+       EXISTS (SELECT 1 FROM repo_access ra WHERE ra.user_id = $1 AND ra.repo_id = p.repo_id) AS accessible
+     FROM pull_requests p
+     WHERE p.id = $2`,
+    [userId, prId],
+  )
+  return rows[0] ?? null
+}
+
+// The US-19 per-file rule run over one PR's files, busy users included. Open requests come from the shared LOAD_CTE,
+// limited to the caller's repo_access ($1). already_requested: the winner has an active request on this PR.
+export async function listCandidateFileRows(userId: number, prId: number): Promise<CandidateFileRow[]> {
+  const { rows } = await pool.query<CandidateFileRow>(
+    `WITH ${LOAD_CTE},
+     pr AS (
+       SELECT p.id, p.repo_id, p.author_github_id, r.team_id
+       FROM pull_requests p
+       JOIN repos r ON r.id = p.repo_id
+       JOIN repo_access ra ON ra.repo_id = p.repo_id AND ra.user_id = $1
+       WHERE p.id = $2
+     )
+     SELECT f.path, winner.login, winner.busy, winner.committed_at, winner.open_requests,
+       EXISTS (
+         SELECT 1 FROM review_requests rr WHERE rr.pr_id = pr.id AND rr.reviewer_github_id = winner.github_id
+       ) AS already_requested
+     FROM pr
+     JOIN pr_files f ON f.pr_id = pr.id
+     CROSS JOIN LATERAL ${winnerOf('pr', 'f', { busyEligible: true })} winner
+     ORDER BY f.path`,
+    [userId, prId],
+  )
+  return rows
 }
