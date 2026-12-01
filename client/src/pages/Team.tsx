@@ -1,7 +1,7 @@
 // Owned by Kaushik. US-18 Team bottleneck view: route /team, Lead only (design-extension 3, 4.3, 5).
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Navigate, NavLink } from 'react-router-dom'
-import type { BottleneckResponse, ReviewerLoad } from 'shared'
+import type { BottleneckResponse, PromotionCandidate, ReviewerLoad } from 'shared'
 import { apiFetch, ApiClientError } from '../api/client'
 import { useMe } from '../hooks/useMe'
 import OwnershipDrift from '../components/OwnershipDrift'
@@ -163,6 +163,116 @@ export function TeamBottlenecks({ data }: { data: BottleneckResponse }) {
   )
 }
 
+/** Presentational, exported for component tests. US-29 "Ready to promote" (design-next 5.8; wording per DR-05). */
+export function PromotionList({
+  candidates,
+  onPromote,
+  promoting,
+}: {
+  candidates: PromotionCandidate[]
+  onPromote: (candidate: PromotionCandidate) => void
+  promoting: number | null
+}) {
+  if (candidates.length === 0) return <p className="text-muted">No PR Authors on the team</p>
+
+  // Rows stay in the API's order: ready first, then by login.
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table className="queue-table" aria-label="Ready to promote">
+        <thead>
+          <tr>
+            <th>PR Author</th>
+            <th>Reviews in the last 60 days</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {candidates.map((candidate) => (
+            <tr key={candidate.userId}>
+              <td className="queue-mono">
+                {candidate.login}
+                {candidate.ready && (
+                  <span className="badge badge-info" style={{ marginLeft: 8 }}>Ready to promote</span>
+                )}
+              </td>
+              <td className="queue-mono">{candidate.reviewsInWindow}</td>
+              <td>
+                {candidate.ready && (
+                  <button
+                    onClick={() => onPromote(candidate)}
+                    disabled={promoting !== null}
+                  >
+                    {promoting === candidate.userId ? 'Promoting…' : 'Promote to Reviewer'}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type PromotionState =
+  | { status: 'loading' }
+  | { status: 'loaded'; candidates: PromotionCandidate[] }
+  | { status: 'error'; message: string }
+
+/** Loads on its own, so a failure here doesn't break the rest of the Team page. */
+export function ReadyToPromote() {
+  const [state, setState] = useState<PromotionState>({ status: 'loading' })
+  const [promoting, setPromoting] = useState<number | null>(null)
+  const [promoteError, setPromoteError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const candidates = await apiFetch<PromotionCandidate[]>('/api/team/promotion-candidates')
+      setState({ status: 'loaded', candidates })
+    } catch (error) {
+      setState({ status: 'error', message: error instanceof Error ? error.message : 'Could not load PR Authors' })
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function promote(candidate: PromotionCandidate) {
+    setPromoting(candidate.userId)
+    setPromoteError(null)
+    try {
+      await apiFetch(`/api/members/${candidate.userId}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: 'reviewer' }),
+      })
+      await load()
+    } catch (error) {
+      setPromoteError(error instanceof Error ? error.message : 'Could not change the role')
+    } finally {
+      setPromoting(null)
+    }
+  }
+
+  return (
+    <section aria-label="Ready to promote">
+      <h3 className="team-section-header">Ready to promote</h3>
+      <p className="text-muted">
+        PR Authors who have been reviewing. Three reviews in 60 days is a good sign someone is ready to take review
+        requests.
+      </p>
+      {promoteError && <p className="text-error">{promoteError}</p>}
+      {state.status === 'loaded' ? (
+        <PromotionList candidates={state.candidates} onPromote={promote} promoting={promoting} />
+      ) : state.status === 'error' ? (
+        <p className="text-error">{state.message}</p>
+      ) : (
+        <p className="text-muted">Loading PR Authors…</p>
+      )}
+    </section>
+  )
+}
+
 type BottleneckState =
   | { status: 'loading' }
   | { status: 'loaded'; data: BottleneckResponse }
@@ -233,6 +343,7 @@ export default function Team() {
       )}
       {/* Each section below loads on its own; one failing doesn't break the page. */}
       {isLead && <OwnershipDrift repoId={repoId} />}
+      {isLead && <ReadyToPromote />}
     </section>
   )
 }

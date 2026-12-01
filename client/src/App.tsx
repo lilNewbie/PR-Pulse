@@ -7,6 +7,7 @@ import Deployments from './pages/Deployments'
 import DeploymentDetail from './pages/DeploymentDetail'
 import Expertise from './pages/Expertise'
 import Team, { TeamNavLink } from './pages/Team'
+import PracticeReviews, { PracticeReviewsNavLink } from './pages/PracticeReviews'
 
 // Loaded on demand so the chart library isn't in the bundle for every other page.
 const Insights = lazy(() => import('./pages/Insights'))
@@ -81,6 +82,7 @@ export default function App() {
                   </NavLink>
                   <DeploymentsNavLink />
                   <TeamNavLink />
+                  <PracticeReviewsNavLink />
                 </div>
                 <NavUser />
               </nav>
@@ -95,6 +97,7 @@ export default function App() {
                   <Route path="/deployments/:id" element={<DeploymentDetail />} />
                   <Route path="/expertise" element={<Expertise />} />
                   <Route path="/team" element={<Team />} />
+                  <Route path="/practice-reviews" element={<PracticeReviews />} />
                   <Route
                     path="/insights"
                     element={
