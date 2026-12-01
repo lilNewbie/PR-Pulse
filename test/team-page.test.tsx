@@ -106,7 +106,12 @@ describe('US-18 Team page', () => {
 
   it('US-18 AC4: changing the repo picker requests the API with that repoId', async () => {
     signedInAs('lead')
-    fetchMock.mockResolvedValue(reply(200, FIXTURE))
+    // The Team page also mounts the ownership-drift section (US-30), which calls its own endpoint.
+    fetchMock.mockImplementation(async (url: string) =>
+      url.startsWith('/api/team/bottlenecks')
+        ? reply(200, FIXTURE)
+        : reply(200, { repo: 'acme/web', codeownersPath: null, rules: [], teamOwnersSkipped: [] }),
+    )
     render(<MemoryRouter><Team /></MemoryRouter>)
 
     await screen.findByText('busy-bea')
