@@ -8,6 +8,7 @@ import {
   recordPushTouches,
   syncRepo,
   BACKFILL_MAX_COMMITS,
+  checksStateOf,
 } from '../server/src/sync'
 import { computeFlags } from '../server/src/flags'
 
@@ -59,16 +60,37 @@ interface MockOpts {
   commitDate?: string
   behindBy?: number
   files?: string[]
+  checkRuns?: { status: string; conclusion: string | null }[]
+  checkRunsPages?: { status: string; conclusion: string | null }[][] // served as page 1, 2, … via Link headers
+  combinedStatus?: { state: string; total_count: number }
+  issueEvents?: object[]
 }
+
+// GitHub's combined status for a commit with no statuses at all: 'pending' with total_count 0.
+const NO_STATUSES = { state: 'pending', total_count: 0 }
 
 // Mocks every GitHub call fetchSnapshot makes for one PR.
 function mockPr(p: ReturnType<typeof pull>, o: MockOpts = {}) {
   const api = nock('https://api.github.com')
   api.get(`${REPO}/pulls/${p.number}`).reply(200, p)
   api.get(`${REPO}/pulls/${p.number}/reviews`).query(true).reply(200, o.reviews ?? [])
+  api.get(`${REPO}/issues/${p.number}/events`).query(true).reply(200, o.issueEvents ?? [])
   if (p.state === 'open') {
     api.get(`${REPO}/compare/main...${p.head.sha}`).reply(200, { behind_by: o.behindBy ?? 0 })
     api.get(`${REPO}/pulls/${p.number}/files`).query(true).reply(200, (o.files ?? []).map((filename) => ({ filename })))
+    const pages = o.checkRunsPages ?? [o.checkRuns ?? []]
+    const total = pages.flat().length
+    pages.forEach((runs, i) => {
+      const page = i + 1
+      const next = `https://api.github.com/repositories/900001/commits/${p.head.sha}/check-runs?per_page=100&page=${page + 1}`
+      const headers = page < pages.length ? { link: `<${next}>; rel="next"` } : {}
+      const path = page === 1 ? `${REPO}/commits/${p.head.sha}/check-runs` : `/repositories/900001/commits/${p.head.sha}/check-runs`
+      api
+        .get(path)
+        .query((q) => (q.page ?? '1') === String(page))
+        .reply(200, { total_count: total, check_runs: runs }, headers)
+    })
+    api.get(`${REPO}/commits/${p.head.sha}/status`).reply(200, { ...(o.combinedStatus ?? NO_STATUSES), statuses: [] })
   }
   api.get(`${REPO}/commits/${p.head.sha}`).reply(200, { commit: { committer: { date: o.commitDate ?? hoursAgo(30) } } })
   api.get(`${REPO}/issues/${p.number}/comments`).query(true).reply(200, o.comments ?? [])
@@ -360,6 +382,9 @@ describe('PR Sync Service', () => {
       api.get(`${REPO}/compare/main...sha7`).reply(200, { behind_by: 0 })
       api.get(`${REPO}/commits/sha7`).reply(200, { commit: { committer: { date: hoursAgo(30) } } })
       api.get(`${REPO}/issues/7/comments`).query(true).reply(200, [])
+      api.get(`${REPO}/issues/7/events`).query(true).reply(200, [])
+      api.get(`${REPO}/commits/sha7/check-runs`).query(true).reply(200, { total_count: 0, check_runs: [] })
+      api.get(`${REPO}/commits/sha7/status`).reply(200, { ...NO_STATUSES, statuses: [] })
       // 31 pages of 100 are on offer; only the first 30 (3,000 files) are read.
       for (let page = 1; page <= 31; page++) {
         const link = `<https://api.github.com/repositories/900001/pulls/7/files?per_page=100&page=${page + 1}>; rel="next"`
@@ -382,6 +407,179 @@ describe('PR Sync Service', () => {
       await applyEvent(repoId, 7)
       expect((await prRow(7)).state).toBe('closed')
       expect(await files(7)).toEqual(['src/a.ts'])
+    })
+  })
+
+  describe('US-27: head_sha and checks_state', () => {
+    const run = (status: string, conclusion: string | null = null) => ({ status, conclusion })
+    const done = (conclusion: string) => run('completed', conclusion)
+    const status = (state: string, total = 1) => ({ state, total_count: total })
+
+    it('any failing check run or failing commit status → failure', () => {
+      expect(checksStateOf([done('success'), done('failure')], NO_STATUSES)).toBe('failure')
+      expect(checksStateOf([done('timed_out')], NO_STATUSES)).toBe('failure')
+      expect(checksStateOf([done('cancelled')], NO_STATUSES)).toBe('failure')
+      expect(checksStateOf([done('action_required')], NO_STATUSES)).toBe('failure')
+      expect(checksStateOf([done('success')], status('failure'))).toBe('failure')
+      expect(checksStateOf([done('success')], status('error'))).toBe('failure')
+    })
+
+    it('failure wins over pending', () => {
+      expect(checksStateOf([run('in_progress'), done('failure')], NO_STATUSES)).toBe('failure')
+      expect(checksStateOf([run('queued')], status('failure'))).toBe('failure')
+    })
+
+    it('no failure but anything still running → pending', () => {
+      expect(checksStateOf([done('success'), run('in_progress')], NO_STATUSES)).toBe('pending')
+      expect(checksStateOf([run('queued')], NO_STATUSES)).toBe('pending')
+      expect(checksStateOf([done('success')], status('pending'))).toBe('pending')
+    })
+
+    it('everything finished and something passed → success', () => {
+      expect(checksStateOf([done('success'), done('skipped')], NO_STATUSES)).toBe('success')
+      expect(checksStateOf([], status('success'))).toBe('success')
+    })
+
+    it('no checks at all → none (a combined status of pending with no statuses is nothing)', () => {
+      expect(checksStateOf([], NO_STATUSES)).toBe('none')
+      expect(checksStateOf([done('neutral'), done('skipped')], NO_STATUSES)).toBe('none')
+    })
+
+    it('applyEvent stores the head commit and its checks state', async () => {
+      mockPr(pull(7), { checkRuns: [done('success'), done('failure')] })
+      await applyEvent(repoId, 7)
+      expect(await prRow(7)).toMatchObject({ head_sha: 'sha7', checks_state: 'failure' })
+      expect(nock.isDone()).toBe(true)
+    })
+
+    it('applyEvent with no checks stores none', async () => {
+      mockPr(pull(7))
+      await applyEvent(repoId, 7)
+      expect((await prRow(7)).checks_state).toBe('none')
+    })
+
+    it('applyEvent replaces the stored state when checks finish', async () => {
+      mockPr(pull(7, { updatedAt: hoursAgo(2) }), { checkRuns: [run('in_progress')] })
+      await applyEvent(repoId, 7)
+      expect((await prRow(7)).checks_state).toBe('pending')
+      mockPr(pull(7, { updatedAt: hoursAgo(1) }), { checkRuns: [done('success')] })
+      await applyEvent(repoId, 7)
+      expect((await prRow(7)).checks_state).toBe('success')
+    })
+
+    it('reads every page of check runs', async () => {
+      mockPr(pull(7), { checkRunsPages: [[done('success')], [done('failure')]] })
+      await applyEvent(repoId, 7)
+      expect((await prRow(7)).checks_state).toBe('failure')
+      expect(nock.isDone()).toBe(true)
+    })
+
+    it('the scheduled sync stores it too', async () => {
+      const p = pull(1)
+      mockList([p])
+      mockPr(p, { combinedStatus: status('success') })
+      await syncRepo(repoId, 'scheduled')
+      expect(await prRow(1)).toMatchObject({ head_sha: 'sha1', checks_state: 'success' })
+    })
+
+    it('a closed PR keeps its stored checks state without fetching checks', async () => {
+      await insertPr(1, { state: 'open', checks_state: 'success', head_sha: 'old' })
+      mockList([])
+      mockPr(pull(1, { state: 'closed', merged: true })) // no check-runs or status mocks for closed PRs
+      await syncRepo(repoId, 'scheduled')
+      expect(await prRow(1)).toMatchObject({ state: 'merged', head_sha: 'sha1', checks_state: 'success' })
+      expect(nock.isDone()).toBe(true)
+    })
+  })
+
+  describe('T-1: review-request event log', () => {
+    const OTHER = { id: 3003, login: 'other' }
+    const requested = (user: { id: number; login: string }, at: string) => ({
+      event: 'review_requested', created_at: at, requested_reviewer: user, review_requester: AUTHOR,
+    })
+    const removed = (user: { id: number; login: string }, at: string) => ({
+      event: 'review_request_removed', created_at: at, requested_reviewer: user, review_requester: AUTHOR,
+    })
+
+    async function events(n: number) {
+      const { rows } = await pool.query<{ reviewer_github_id: string; event: string; occurred_at: Date }>(
+        `SELECT e.reviewer_github_id, e.event, e.occurred_at
+         FROM review_request_events e JOIN pull_requests p ON p.id = e.pr_id
+         WHERE p.repo_id = $1 AND p.number = $2
+         ORDER BY e.occurred_at, e.event`,
+        [repoId, n],
+      )
+      return rows.map((r) => ({ reviewer: Number(r.reviewer_github_id), event: r.event, at: r.occurred_at.toISOString() }))
+    }
+    const iso = (s: string) => new Date(s).toISOString()
+
+    const t0 = hoursAgo(10)
+    const t1 = hoursAgo(8)
+    const t2 = hoursAgo(6)
+    const t3 = hoursAgo(4)
+
+    it('one event per change, at the time GitHub gives', async () => {
+      mockPr(pull(7, { requested: [] }), {
+        issueEvents: [requested(OTHER, t0), requested(REVIEWER, t1), removed(OTHER, t2)],
+        reviews: [{ id: 501, user: REVIEWER, state: 'APPROVED', submitted_at: t3 }],
+      })
+      await applyEvent(repoId, 7)
+      expect(await events(7)).toEqual([
+        { reviewer: OTHER.id, event: 'requested', at: iso(t0) },
+        { reviewer: REVIEWER.id, event: 'requested', at: iso(t1) },
+        { reviewer: OTHER.id, event: 'removed', at: iso(t2) },
+        { reviewer: REVIEWER.id, event: 'reviewed', at: iso(t3) },
+      ])
+    })
+
+    it('a replayed delivery adds no rows', async () => {
+      const opts = {
+        issueEvents: [requested(REVIEWER, t1)],
+        reviews: [{ id: 501, user: REVIEWER, state: 'COMMENTED', submitted_at: t3 }],
+      }
+      mockPr(pull(7), opts)
+      await applyEvent(repoId, 7)
+      mockPr(pull(7), opts)
+      await applyEvent(repoId, 7)
+      expect(await events(7)).toHaveLength(2)
+    })
+
+    it('a re-request after a review adds a second requested', async () => {
+      mockPr(pull(7, { requested: [], updatedAt: hoursAgo(3) }), {
+        issueEvents: [requested(REVIEWER, t0)],
+        reviews: [{ id: 501, user: REVIEWER, state: 'CHANGES_REQUESTED', submitted_at: t1 }],
+      })
+      await applyEvent(repoId, 7)
+      mockPr(pull(7, { requested: [REVIEWER], updatedAt: hoursAgo(1) }), {
+        issueEvents: [requested(REVIEWER, t0), requested(REVIEWER, t2)],
+        reviews: [{ id: 501, user: REVIEWER, state: 'CHANGES_REQUESTED', submitted_at: t1 }],
+      })
+      await applyEvent(repoId, 7)
+      expect(await events(7)).toEqual([
+        { reviewer: REVIEWER.id, event: 'requested', at: iso(t0) },
+        { reviewer: REVIEWER.id, event: 'reviewed', at: iso(t1) },
+        { reviewer: REVIEWER.id, event: 'requested', at: iso(t2) },
+      ])
+    })
+
+    it('team requests, other issue events and pending reviews are not logged', async () => {
+      mockPr(pull(7), {
+        issueEvents: [
+          { event: 'review_requested', created_at: t0, requested_team: { id: 77, slug: 'core' }, review_requester: AUTHOR },
+          { event: 'labeled', created_at: t1, label: { name: 'bug' } },
+        ],
+        reviews: [{ id: 502, user: REVIEWER, state: 'PENDING', submitted_at: null }],
+      })
+      await applyEvent(repoId, 7)
+      expect(await events(7)).toEqual([])
+    })
+
+    it('the scheduled sync logs missed events too', async () => {
+      const p = pull(1)
+      mockList([p])
+      mockPr(p, { issueEvents: [requested(REVIEWER, t1)] })
+      await syncRepo(repoId, 'scheduled')
+      expect(await events(1)).toEqual([{ reviewer: REVIEWER.id, event: 'requested', at: iso(t1) }])
     })
   })
 

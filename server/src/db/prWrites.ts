@@ -96,6 +96,17 @@ export interface PrSnapshot {
   reviews: { githubReviewId: number; reviewerGithubId: number | null; state: string; submittedAt: Date }[]
   isReleaseBlocker: boolean // has the `release-blocker` label (US-04)
   files: string[] | null // changed paths (US-11); null = not fetched, keep the stored set
+  headSha: string
+  checksState: ChecksState | null // US-27; null = not fetched (closed PR), keep the stored value
+  requestEvents: RequestEvent[] // T-1: review-request history, with GitHub's event times
+}
+
+export type ChecksState = 'success' | 'failure' | 'pending' | 'none'
+
+export interface RequestEvent {
+  reviewerGithubId: number
+  event: 'requested' | 'removed' | 'reviewed'
+  occurredAt: Date
 }
 
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -127,9 +138,9 @@ export async function upsertPr(client: PoolClient, repoId: number, s: PrSnapshot
     `INSERT INTO pull_requests
        (repo_id, number, title, author_github_id, state, is_draft, ready_at, lines_changed,
         last_activity_at, github_updated_at, mergeable, behind_by, base_ref, merge_commit_sha, merged_at,
-        is_release_blocker)
+        is_release_blocker, head_sha, checks_state)
      VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $6 THEN NULL ELSE $15::timestamptz END, $7,
-             $8, $9, $10, $11, $12, $13, $14, $16)
+             $8, $9, $10, $11, $12, $13, $14, $16, $17, COALESCE($18::text, 'none'))
      ON CONFLICT (repo_id, number) DO UPDATE SET
        title = EXCLUDED.title,
        author_github_id = EXCLUDED.author_github_id,
@@ -145,13 +156,15 @@ export async function upsertPr(client: PoolClient, repoId: number, s: PrSnapshot
        base_ref = EXCLUDED.base_ref,
        merge_commit_sha = EXCLUDED.merge_commit_sha,
        merged_at = EXCLUDED.merged_at,
-       is_release_blocker = EXCLUDED.is_release_blocker
+       is_release_blocker = EXCLUDED.is_release_blocker,
+       head_sha = EXCLUDED.head_sha,
+       checks_state = COALESCE($18::text, pull_requests.checks_state)
      WHERE pull_requests.github_updated_at <= EXCLUDED.github_updated_at
      RETURNING id`,
     [
       repoId, s.number, s.title, s.authorGithubId, s.state, s.isDraft, s.linesChanged,
       s.lastActivityAt, s.githubUpdatedAt, s.mergeable, s.behindBy, s.baseRef, s.mergeCommitSha, s.mergedAt,
-      s.createdAt, s.isReleaseBlocker,
+      s.createdAt, s.isReleaseBlocker, s.headSha, s.checksState,
     ],
   )
   if (!rows[0]) return false
@@ -193,6 +206,22 @@ export async function upsertPr(client: PoolClient, repoId: number, s: PrSnapshot
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (github_review_id) DO UPDATE SET state = EXCLUDED.state, submitted_at = EXCLUDED.submitted_at`,
       [r.githubReviewId, prId, r.reviewerGithubId, r.state, r.submittedAt],
+    )
+  }
+
+  // T-1: the event log only grows. GitHub's event times make each event unique, so a replayed delivery
+  // or a later sync of the same history inserts nothing (design-next 5.10).
+  if (s.requestEvents.length > 0) {
+    await client.query(
+      `INSERT INTO review_request_events (pr_id, reviewer_github_id, event, occurred_at)
+       SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::timestamptz[])
+       ON CONFLICT (pr_id, reviewer_github_id, event, occurred_at) DO NOTHING`,
+      [
+        prId,
+        s.requestEvents.map((e) => e.reviewerGithubId),
+        s.requestEvents.map((e) => e.event),
+        s.requestEvents.map((e) => e.occurredAt),
+      ],
     )
   }
   return true
@@ -242,3 +271,4 @@ export async function getBackfillProgress(
 export async function setRetryAfter(repoId: number, retryAfter: Date): Promise<void> {
   await pool.query('UPDATE repos SET retry_after = $2 WHERE id = $1', [repoId, retryAfter])
 }
+

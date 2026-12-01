@@ -189,3 +189,48 @@ export async function getLatestCommentDate(token: string, owner: string, name: s
   const page = (await (last ? await get(token, last) : first).json()) as { created_at: string }[]
   return page.length ? page[page.length - 1].created_at : null
 }
+
+// ---- Checks on the head commit (US-27, design-next 5.6) ----
+
+export interface GhCheckRun {
+  status: string // queued | in_progress | completed (plus waiting | requested | pending)
+  conclusion: string | null // set once completed: success | failure | neutral | cancelled | skipped | timed_out | action_required | stale | startup_failure
+}
+
+// Every check run on a commit, all pages.
+export async function listCheckRuns(token: string, owner: string, name: string, sha: string): Promise<GhCheckRun[]> {
+  const runs: GhCheckRun[] = []
+  let url: string | null = `${repoPath(owner, name)}/commits/${sha}/check-runs?per_page=100`
+  while (url) {
+    const res = await get(token, url)
+    runs.push(...((await res.json()) as { check_runs: GhCheckRun[] }).check_runs)
+    url = nextLink(res)
+  }
+  return runs
+}
+
+export interface GhCombinedStatus {
+  state: string // success | pending | failure | error; 'pending' also when there are no statuses
+  total_count: number
+}
+
+// The combined commit status (the older Status API, used by some CI services).
+export async function getCombinedStatus(token: string, owner: string, name: string, sha: string): Promise<GhCombinedStatus> {
+  const res = await get(token, `${repoPath(owner, name)}/commits/${sha}/status`)
+  const body = (await res.json()) as GhCombinedStatus
+  return { state: body.state, total_count: body.total_count }
+}
+
+// ---- Review-request history (T-1, design-next 5.10) ----
+
+export interface GhIssueEvent {
+  event: string // review_requested | review_request_removed | labeled | …
+  created_at: string
+  requested_reviewer?: GhUser | null // absent for a team request
+}
+
+// A PR's issue events, oldest first, all pages.
+export async function listIssueEvents(token: string, owner: string, name: string, n: number): Promise<GhIssueEvent[]> {
+  return getAllPages<GhIssueEvent>(token, `${repoPath(owner, name)}/issues/${n}/events?per_page=100`)
+}
+
