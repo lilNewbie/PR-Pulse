@@ -29,5 +29,6 @@ export function rankQueue(rows: QueueRow[], me: SessionUser, now: Date): QueueIt
       waitingHours: Math.floor((now.getTime() - r.requested_at.getTime()) / (1000 * 60 * 60)),
       position: i + 1,
       isReleaseBlocker: r.is_release_blocker,
+      area: '', // placeholder — US-23 will compute this from pr_files
     }))
 }

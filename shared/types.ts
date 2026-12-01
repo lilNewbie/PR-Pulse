@@ -41,6 +41,7 @@ export interface QueueItem extends PrSummary {
   waitingHours: number
   position: number
   isReleaseBlocker: boolean
+  area: string
 }
 
 export interface QueueResponse {
@@ -100,3 +101,22 @@ export interface BottleneckResponse {
 }
 export interface WaitingOnReviewer { login: string; waitingHours: number; openRequests: number; overloaded: boolean }
 export interface WaitingOnItem { prId: number; noReviewerRequested: boolean; reviewers: WaitingOnReviewer[] }
+
+// design-next section 2
+export interface HotspotReason { path: string; deploymentId: number; environment: 'staging' | 'production'; failedAt: string }
+export interface HotspotItem { prId: number; reasons: HotspotReason[] }
+export interface SizeContext { largeThreshold: number; teamMedianLines: number | null }
+export interface ReviewerCandidate {
+  login: string
+  filesWon: number
+  reasons: { path: string; lastCommitAt: string }[]
+  openRequests: number
+  busy: boolean
+  alreadyRequested: boolean
+}
+export interface ForgottenPr extends PrSummary { approvedAt: string; hoursSinceApproval: number }
+export interface SiloArea { area: string; onlyContributor: string; commits: number; lastCommitAt: string }
+export interface PracticeReview extends PrSummary { matchedPaths: string[] }
+export interface PromotionCandidate { userId: number; login: string; reviewsInWindow: number; ready: boolean }
+export interface DriftRule { pattern: string; owner: string; lastTouchAt: string | null; drifted: boolean }
+export interface DriftResponse { repo: string; codeownersPath: string | null; rules: DriftRule[]; teamOwnersSkipped: string[] }

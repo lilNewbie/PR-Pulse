@@ -22,6 +22,26 @@ export interface PrRow {
   base_ref: string
   merge_commit_sha: string | null
   merged_at: Date | null
+  head_sha: string | null
+  checks_state: 'success' | 'failure' | 'pending' | 'none'
+}
+
+export interface UserRow {
+  id: number
+  github_id: number
+  login: string
+  github_token_enc: string
+  created_at: Date
+  github_busy: boolean
+  busy_checked_at: Date | null
+}
+
+export interface ReviewRequestEventRow {
+  id: number
+  pr_id: number
+  reviewer_github_id: number
+  event: 'requested' | 'removed' | 'reviewed'
+  occurred_at: Date
 }
 
 export interface DeploymentRow {
