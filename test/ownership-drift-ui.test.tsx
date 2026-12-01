@@ -76,11 +76,11 @@ describe('US-30 Ownership drift section', () => {
   it('US-30 AC5: a 502 shows the error inside the section only; the rest of the Team page still loads', async () => {
     const me: Me = { id: 1, login: 'lead-li', role: 'lead', repos: [{ id: 7, fullName: 'acme/api' }] }
     vi.mocked(useMe).mockReturnValue({ status: 'ok', me })
-    fetchMock.mockImplementation(async (url: string) =>
-      url.startsWith('/api/team/ownership-drift')
-        ? reply(502, { error: "Couldn't reach GitHub, try again" })
-        : reply(200, BOTTLENECKS),
-    )
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/team/ownership-drift')) return reply(502, { error: "Couldn't reach GitHub, try again" })
+      if (url.startsWith('/api/team/promotion-candidates')) return reply(200, [])
+      return reply(200, BOTTLENECKS)
+    })
     render(<MemoryRouter><Team /></MemoryRouter>)
 
     fireEvent.change(screen.getByLabelText('Repository'), { target: { value: '7' } })
