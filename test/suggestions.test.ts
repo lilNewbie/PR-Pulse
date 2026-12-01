@@ -499,6 +499,60 @@ describe('US-20 POST /api/suggestions/:prId/dismiss', () => {
   })
 })
 
+async function setBusy(githubId: number, busy: boolean) {
+  await pool.query('UPDATE users SET github_busy = $2, busy_checked_at = now() WHERE github_id = $1', [githubId, busy])
+}
+
+describe('US-25 busy users in suggestions', () => {
+  beforeEach(setupTeam)
+
+  it('US-25 AC1: the less-loaded toucher is busy, so the other one is suggested', async () => {
+    const prId = await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'alice', hoursAgo(1))
+    await touch('src/a.ts', 'me', hoursAgo(2))
+    await giveLoad(ME, 2)
+    await setBusy(ALICE, true)
+
+    expect((await suggestionsFor(ME)).map((s) => s.id)).toEqual([prId])
+    expect(await suggestionsFor(ALICE)).toEqual([])
+  })
+
+  it('US-25 AC2: the only eligible toucher is busy, so nobody is suggested for that file', async () => {
+    await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await setBusy(ME, true)
+
+    expect(await suggestionsFor(ME)).toEqual([])
+    expect(await suggestionsFor(ALICE)).toEqual([])
+  })
+
+  it('US-25 AC3: once github_busy is false again, they are eligible again', async () => {
+    const prId = await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await setBusy(ME, true)
+    expect(await suggestionsFor(ME)).toEqual([])
+
+    await setBusy(ME, false)
+    expect((await suggestionsFor(ME)).map((s) => s.id)).toEqual([prId])
+  })
+
+  it('a busy toucher does not take one of the 3 most-recent places', async () => {
+    // Three more recent touchers, one of them busy: I am the 4th most recent, so I'm still considered.
+    await createUser(3010, 'bob', 'reviewer')
+    await createUser(3011, 'carol', 'reviewer')
+    await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'alice', hoursAgo(1))
+    await touch('src/a.ts', 'bob', hoursAgo(2))
+    await touch('src/a.ts', 'carol', hoursAgo(3))
+    await touch('src/a.ts', 'me', hoursAgo(4))
+    await giveLoad(3010, 2)
+    await giveLoad(3011, 2)
+    await setBusy(ALICE, true)
+
+    expect(await suggestionsFor(ME)).toHaveLength(1)
+  })
+})
+
 describe('directoryOf', () => {
   it('matches design-extension section 1', () => {
     expect(directoryOf('src/auth/session.ts')).toBe('src/auth')
