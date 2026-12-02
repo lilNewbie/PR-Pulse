@@ -5,6 +5,7 @@ import type { BottleneckResponse, PromotionCandidate, ReviewerLoad } from 'share
 import { apiFetch, ApiClientError } from '../api/client'
 import { useMe } from '../hooks/useMe'
 import OwnershipDrift from '../components/OwnershipDrift'
+import KnowledgeSilos from '../components/KnowledgeSilos'
 
 export const LEAD_ONLY_MESSAGE = 'Only a Lead can view team bottlenecks'
 
@@ -342,6 +343,7 @@ export default function Team() {
         <p className="text-muted">Loading team bottlenecks…</p>
       )}
       {/* Each section below loads on its own; one failing doesn't break the page. */}
+      {isLead && <KnowledgeSilos repoId={repoId} />}
       {isLead && <OwnershipDrift repoId={repoId} />}
       {isLead && <ReadyToPromote />}
     </section>
