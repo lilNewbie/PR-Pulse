@@ -30,15 +30,22 @@ function rateLimitReset(res: Response): Date | null {
 }
 
 async function get(token: string, pathOrUrl: string): Promise<Response> {
+  return send(token, pathOrUrl)
+}
+
+async function send(token: string, pathOrUrl: string, body?: unknown): Promise<Response> {
   let res: Response
   try {
     res = await fetch(pathOrUrl.startsWith('http') ? pathOrUrl : API + pathOrUrl, {
+      method: body === undefined ? 'GET' : 'POST',
       headers: {
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         Authorization: `Bearer ${token}`,
         'User-Agent': 'pr-pulse',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
   } catch {
@@ -234,3 +241,32 @@ export async function listIssueEvents(token: string, owner: string, name: string
   return getAllPages<GhIssueEvent>(token, `${repoPath(owner, name)}/issues/${n}/events?per_page=100`)
 }
 
+// ---- Busy status (US-25, design-next 5.4) ----
+
+// Logins per GraphQL query. Each user is one aliased field, well under GitHub's node limits.
+const BUSY_BATCH = 100
+
+// Whether each user has set a "Busy" status on GitHub (limited availability), by login, batched into one GraphQL
+// query per 100 users. A login GitHub doesn't know is left out of the result, so the caller keeps its stored value.
+// Throws GitHubApiError when a query fails; a query with errors and no data counts as failed.
+export async function getBusyStatuses(token: string, logins: string[]): Promise<Map<string, boolean>> {
+  const busy = new Map<string, boolean>()
+  for (let start = 0; start < logins.length; start += BUSY_BATCH) {
+    const batch = logins.slice(start, start + BUSY_BATCH)
+    const params = batch.map((_, i) => `$l${i}: String!`).join(', ')
+    const fields = batch
+      .map((_, i) => `u${i}: user(login: $l${i}) { login status { indicatesLimitedAvailability } }`)
+      .join(' ')
+    const variables = Object.fromEntries(batch.map((login, i) => [`l${i}`, login]))
+    const res = await send(token, '/graphql', { query: `query(${params}) { ${fields} }`, variables })
+    const body = (await res.json()) as {
+      data?: Record<string, { login: string; status: { indicatesLimitedAvailability: boolean } | null } | null> | null
+    }
+    if (!body.data) throw new GitHubApiError(res.status)
+    batch.forEach((login, i) => {
+      const user = body.data?.[`u${i}`]
+      if (user) busy.set(login, user.status?.indicatesLimitedAvailability === true)
+    })
+  }
+  return busy
+}

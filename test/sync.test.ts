@@ -583,6 +583,135 @@ describe('PR Sync Service', () => {
     })
   })
 
+  describe('US-25: busy status refresh in the scheduled sync', () => {
+    // GitHub's answer per login; a login missing here comes back as user: null (unknown on GitHub).
+    let onGitHub: Record<string, boolean>
+    let lookups: string[][]
+
+    function mockGraphql(status = 200) {
+      return nock('https://api.github.com')
+        .post('/graphql')
+        .reply(function (_uri, body) {
+          const { query, variables } = body as { query: string; variables: Record<string, string> }
+          expect(query).toContain('indicatesLimitedAvailability')
+          lookups.push(Object.values(variables))
+          if (status !== 200) return [status, { message: 'Server Error' }]
+          const data: Record<string, unknown> = {}
+          for (const [key, login] of Object.entries(variables)) {
+            const alias = key.replace(/^l/, 'u')
+            data[alias] = login in onGitHub
+              ? { login, status: onGitHub[login] ? { indicatesLimitedAvailability: true } : null }
+              : null
+          }
+          return [200, { data }]
+        })
+    }
+
+    async function addMember(githubId: number, login: string, role: string, o: { busy?: boolean; checkedHoursAgo?: number } = {}) {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO users (github_id, login, github_token_enc, github_busy, busy_checked_at)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [githubId, login, encrypt('t'), o.busy ?? false, o.checkedHoursAgo === undefined ? null : hoursAgo(o.checkedHoursAgo)],
+      )
+      const { rows: team } = await pool.query<{ team_id: string }>('SELECT team_id FROM repos WHERE id = $1', [repoId])
+      await pool.query('INSERT INTO members (team_id, user_id, role) VALUES ($1, $2, $3)', [team[0].team_id, rows[0].id, role])
+    }
+
+    async function busy(login: string) {
+      const { rows } = await pool.query<{ github_busy: boolean; busy_checked_at: Date | null }>(
+        'SELECT github_busy, busy_checked_at FROM users WHERE login = $1',
+        [login],
+      )
+      return rows[0]
+    }
+
+    beforeEach(() => {
+      onGitHub = {}
+      lookups = []
+    })
+
+    it('looks up every team member in one GraphQL query and stores who is busy', async () => {
+      await addMember(4001, 'rev', 'reviewer')
+      await addMember(4002, 'boss', 'lead')
+      await addMember(4003, 'writer', 'pr_author')
+      await pool.query("INSERT INTO users (github_id, login, github_token_enc) VALUES (4009, 'outsider', 'x')")
+      onGitHub = { rev: true, boss: false, writer: false, outsider: true }
+      mockList([])
+      const scope = mockGraphql()
+
+      const before = Date.now()
+      expect((await syncRepo(repoId, 'scheduled')).status).toBe('ok')
+      expect(scope.isDone()).toBe(true)
+      expect(lookups).toHaveLength(1)
+      expect([...lookups[0]].sort()).toEqual(['boss', 'rev', 'writer'])
+      expect(await busy('rev')).toMatchObject({ github_busy: true })
+      expect((await busy('rev')).busy_checked_at!.getTime()).toBeGreaterThanOrEqual(before - 1000)
+      expect(await busy('boss')).toMatchObject({ github_busy: false })
+      expect(await busy('outsider')).toMatchObject({ github_busy: false, busy_checked_at: null })
+    })
+
+    it('US-25 AC3: a user who cleared Busy on GitHub is stored as not busy at the next sync', async () => {
+      await addMember(4001, 'rev', 'reviewer', { busy: true, checkedHoursAgo: 2 })
+      onGitHub = { rev: false }
+      mockList([])
+      mockGraphql()
+      await syncRepo(repoId, 'scheduled')
+      expect((await busy('rev')).github_busy).toBe(false)
+    })
+
+    it('US-25 AC4: a failing status lookup keeps the stored values and the sync carries on', async () => {
+      await addMember(4001, 'rev', 'reviewer', { busy: true, checkedHoursAgo: 2 })
+      const p = pull(1)
+      mockList([p])
+      mockPr(p)
+      mockGraphql(502)
+      const result = await syncRepo(repoId, 'scheduled')
+      expect(result).toMatchObject({ status: 'ok', prsUpserted: 1 })
+      const row = await busy('rev')
+      expect(row.github_busy).toBe(true)
+      expect(Date.now() - row.busy_checked_at!.getTime()).toBeGreaterThan(3600_000)
+    })
+
+    it('at most hourly: members checked in the last hour are not looked up again', async () => {
+      await addMember(4001, 'fresh', 'reviewer', { busy: true, checkedHoursAgo: 0.5 })
+      await addMember(4002, 'old', 'reviewer', { checkedHoursAgo: 1.5 })
+      onGitHub = { fresh: false, old: true }
+      mockList([])
+      mockGraphql()
+      await syncRepo(repoId, 'scheduled')
+      expect(lookups).toEqual([['old']])
+      expect((await busy('fresh')).github_busy).toBe(true)
+      expect((await busy('old')).github_busy).toBe(true)
+    })
+
+    it('makes no GraphQL call when every member was checked in the last hour', async () => {
+      await addMember(4001, 'fresh', 'reviewer', { checkedHoursAgo: 0.2 })
+      mockList([])
+      const scope = mockGraphql()
+      expect((await syncRepo(repoId, 'scheduled')).status).toBe('ok')
+      expect(scope.isDone()).toBe(false)
+    })
+
+    it('a login GitHub no longer knows keeps its stored value', async () => {
+      await addMember(4001, 'renamed', 'reviewer', { busy: true, checkedHoursAgo: 2 })
+      await addMember(4002, 'rev', 'reviewer', { checkedHoursAgo: 2 })
+      onGitHub = { rev: true } // 'renamed' comes back as null
+      mockList([])
+      mockGraphql()
+      await syncRepo(repoId, 'scheduled')
+      expect((await busy('renamed')).github_busy).toBe(true)
+      expect((await busy('rev')).github_busy).toBe(true)
+    })
+
+    it('a sync that fails does not look anyone up', async () => {
+      await addMember(4001, 'rev', 'reviewer')
+      nock('https://api.github.com').get(`${REPO}/pulls`).query(true).reply(503)
+      const scope = mockGraphql()
+      expect((await syncRepo(repoId, 'scheduled')).status).toBe('failed')
+      expect(scope.isDone()).toBe(false)
+    })
+  })
+
   describe('US-11, US-15: file touches', () => {
     async function touches() {
       const { rows } = await pool.query<{ path: string; author_login: string; commit_sha: string }>(

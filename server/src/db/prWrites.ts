@@ -27,6 +27,7 @@ export interface SyncRepo {
   id: number
   owner: string
   name: string
+  teamId: number
   connectedBy: number | null
   retryAfter: Date | null
   lastSyncedAt: Date | null
@@ -37,16 +38,18 @@ export async function getSyncRepo(repoId: number): Promise<SyncRepo | null> {
     id: string
     owner: string
     name: string
+    team_id: string
     connected_by: string | null
     retry_after: Date | null
     last_synced_at: Date | null
-  }>('SELECT id, owner, name, connected_by, retry_after, last_synced_at FROM repos WHERE id = $1', [repoId])
+  }>('SELECT id, owner, name, team_id, connected_by, retry_after, last_synced_at FROM repos WHERE id = $1', [repoId])
   const r = rows[0]
   if (!r) return null
   return {
     id: Number(r.id),
     owner: r.owner,
     name: r.name,
+    teamId: Number(r.team_id),
     connectedBy: r.connected_by === null ? null : Number(r.connected_by),
     retryAfter: r.retry_after,
     lastSyncedAt: r.last_synced_at,
@@ -272,3 +275,29 @@ export async function setRetryAfter(repoId: number, retryAfter: Date): Promise<v
   await pool.query('UPDATE repos SET retry_after = $2 WHERE id = $1', [repoId, retryAfter])
 }
 
+// ---- Busy status (US-25): the sync's own columns on users ----
+
+// Members of a team whose busy status wasn't checked since `checkedBefore` (or ever).
+export async function listBusyRefreshUsers(
+  teamId: number,
+  checkedBefore: Date,
+): Promise<{ userId: number; login: string }[]> {
+  const { rows } = await pool.query<{ id: string; login: string }>(
+    `SELECT u.id, u.login FROM users u
+     JOIN members m ON m.user_id = u.id AND m.team_id = $1
+     WHERE u.busy_checked_at IS NULL OR u.busy_checked_at < $2
+     ORDER BY u.id`,
+    [teamId, checkedBefore],
+  )
+  return rows.map((r) => ({ userId: Number(r.id), login: r.login }))
+}
+
+export async function saveBusyStatuses(statuses: { userId: number; busy: boolean }[], checkedAt: Date): Promise<void> {
+  if (statuses.length === 0) return
+  await pool.query(
+    `UPDATE users u SET github_busy = s.busy, busy_checked_at = $3
+     FROM unnest($1::bigint[], $2::boolean[]) AS s(user_id, busy)
+     WHERE u.id = s.user_id`,
+    [statuses.map((s) => s.userId), statuses.map((s) => s.busy), checkedAt],
+  )
+}

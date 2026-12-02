@@ -29,7 +29,8 @@ const directorySql = (path: string) =>
 // author and aren't bots (US-11 AC4, AC5; DR-03). Of the 3 most recent distinct eligible touchers, the suggested
 // reviewer is the one with the fewest open requests; ties go to the most recent (US-19, design-extension 4.1).
 // A toucher who dismissed the file's directory in that repo within DISMISS_DAYS isn't eligible for it, so the
-// next eligible toucher can win instead (US-20, design-extension 4.2). Returns the files where the reviewer is
+// next eligible toucher can win instead (US-20, design-extension 4.2). A busy user (users.github_busy, mirrored from
+// GitHub by the sync) isn't eligible either (US-25, design-next 5.4). Returns the files where the reviewer is
 // this user.
 //
 // Open requests come from the shared LOAD_CTE (design-extension 1), counted once for all candidates and limited to
@@ -74,6 +75,7 @@ export async function listSuggestionRows(userId: number): Promise<SuggestionRow[
            AND ft.path = f.path
            AND ft.author_login NOT LIKE '%[bot]'
            AND u.github_id <> c.author_github_id
+           AND u.github_busy = false
            AND NOT EXISTS (
              SELECT 1 FROM suggestion_feedback sf
              WHERE sf.user_id = u.id

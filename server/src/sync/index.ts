@@ -6,9 +6,11 @@ import {
   getBackfillProgress,
   getSyncRepo,
   insertFileTouches,
+  listBusyRefreshUsers,
   listOpenPrNumbers,
   markSyncFailed,
   markSyncOk,
+  saveBusyStatuses,
   setRetryAfter,
   upsertPr,
   withTransaction,
@@ -201,6 +203,13 @@ export async function syncRepo(repoId: number, mode: 'initial' | 'scheduled'): P
       return { status: 'ok' as const, prsUpserted, prsClosed, lastSyncedAt: lastSyncedAt.toISOString() }
     })
 
+    // Who is busy on GitHub (US-25). A failed lookup keeps the stored values and doesn't fail the sync.
+    if (mode === 'scheduled') {
+      await refreshBusyStatuses(repo, token).catch((err: unknown) => {
+        console.error(`busy status: repo ${repoId} failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+
     // A new repo gets its commit history for suggestions and expertise (US-11, US-15).
     // The PRs are already committed, so a backfill problem doesn't fail the sync.
     if (mode === 'initial') {
@@ -222,6 +231,23 @@ export async function syncRepo(repoId: number, mode: 'initial' | 'scheduled'): P
       lastSyncedAt: repo.lastSyncedAt?.toISOString() ?? null,
     }
   }
+}
+
+// ---- Busy status (US-25, design-next 5.4) ----
+
+export const BUSY_REFRESH_MS = 3600_000 // at most once an hour per user
+
+// Refreshes github_busy for the repo's team members not checked in the last hour, with the token the sync uses.
+// Several repos of one team share the refresh: whoever runs first updates busy_checked_at.
+async function refreshBusyStatuses(repo: SyncRepo, token: string): Promise<void> {
+  const now = new Date()
+  const due = await listBusyRefreshUsers(repo.teamId, new Date(now.getTime() - BUSY_REFRESH_MS))
+  if (due.length === 0) return
+  const busy = await gh.getBusyStatuses(token, due.map((u) => u.login))
+  await saveBusyStatuses(
+    due.filter((u) => busy.has(u.login)).map((u) => ({ userId: u.userId, busy: busy.get(u.login) as boolean })),
+    now,
+  )
 }
 
 // ---- File touches (US-11, US-15; design-final sections 2 and 4) ----
