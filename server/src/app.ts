@@ -16,6 +16,7 @@ import hotspotsRouter from './modules/hotspots/router'
 import knowledgeSilosRouter from './modules/team/knowledge-silos-router'
 import forgottenMineRouter from './modules/prs/forgotten-router'
 import forgottenTeamRouter from './modules/team/forgotten-router'
+import sizeContextRouter from './modules/prs/size-context-router'
 import webhookRouter from './webhook/router'
 
 const app = express()
@@ -47,6 +48,7 @@ app.use(hotspotsRouter)
 // GET /api/my-prs/:id
 app.use(forgottenTeamRouter)
 app.use(forgottenMineRouter)
+app.use(sizeContextRouter)
 app.use(prsRouter)
 
 // TODO (Mandaar): mount my-prs list router at /api/my-prs
