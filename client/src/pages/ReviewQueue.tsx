@@ -131,7 +131,7 @@ export default function ReviewQueue() {
             </span>
           </td>
           <td>
-            <span className={`badge ${size.cls}`}>{size.label}</span>
+            <span className={`queue-size-badge ${size.cls}`}>{size.label}</span>
           </td>
         </tr>
       )

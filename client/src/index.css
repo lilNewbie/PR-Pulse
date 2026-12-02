@@ -131,17 +131,20 @@ button:not(.btn-signout) {
 button:not(.btn-signout):hover:not(:disabled) { opacity: 0.85; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* A quiet inline action, e.g. "Not a good fit" on a suggestion reason. */
+/* "Not a good fit" dismiss button — looks like a real button */
 button.btn-link {
   background: transparent;
   color: var(--text-muted);
-  padding: 0;
-  margin-left: 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 10px;
+  margin-left: 8px;
   font-size: 12px;
-  font-weight: 400;
-  text-decoration: underline;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.15s, color 0.15s;
 }
-button.btn-link:hover:not(:disabled) { color: var(--red); opacity: 1; }
+button.btn-link:hover:not(:disabled) { color: var(--red); border-color: var(--red); opacity: 1; }
 
 input {
   background: var(--bg);
@@ -382,8 +385,8 @@ input::placeholder { color: var(--text-muted); }
 
 .badge {
   border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 11px;
+  padding: 3px 10px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -420,7 +423,17 @@ input::placeholder { color: var(--text-muted); }
 }
 .queue-title-cell a:hover { color: var(--accent); text-decoration: underline; }
 
-.queue-flags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; }
+.queue-flags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+
+/* Size badge in the queue SIZE column — larger than a normal badge */
+.queue-size-badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 
 .queue-meta-cell {
   display: flex;
