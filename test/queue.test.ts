@@ -5,7 +5,7 @@ import pool from '../server/src/db/pool'
 import { encrypt } from '../server/src/lib/crypto'
 import { rankQueue, computeArea } from '../server/src/modules/queue/rank'
 import type { QueueRowWithPaths } from '../server/src/db/queue'
-import type { Role } from 'shared'
+import type { QueueItem, Role } from 'shared'
 
 vi.mock('../server/src/db/queue', () => ({
   listQueueRowsWithPaths: vi.fn(),
@@ -275,7 +275,7 @@ describe('US-23 GET /api/queue returns area per item', () => {
     ])
     const res = await request(app).get('/api/queue').set('Cookie', `session=${sessionId}`)
     expect(res.status).toBe(200)
-    const areas = res.body.items.map((i: { area: string }) => i.area)
+    const areas = res.body.items.map((i: QueueItem) => i.area)
     expect(areas).toContain('src/auth')
     expect(areas).toContain('client/pages')
   })

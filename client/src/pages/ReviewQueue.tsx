@@ -38,7 +38,19 @@ function FlagBadges({ flags, isReleaseBlocker }: { flags: Flags; isReleaseBlocke
   return <div className="queue-flags">{chips}</div>
 }
 
-function groupByAreaFn(items: QueueResponse['items']): { area: string; items: QueueResponse['items'] }[] {
+const tableHead = (
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Title</th>
+      <th>Repo · Author</th>
+      <th>Wait</th>
+      <th>Size</th>
+    </tr>
+  </thead>
+)
+
+function groupItemsByArea(items: QueueResponse['items']): { area: string; items: QueueResponse['items'] }[] {
   const map = new Map<string, QueueResponse['items']>()
   for (const item of items) {
     const a = item.area || '/'
@@ -126,18 +138,6 @@ export default function ReviewQueue() {
     })
   }
 
-  const tableHead = (
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>Title</th>
-        <th>Repo · Author</th>
-        <th>Wait</th>
-        <th>Size</th>
-      </tr>
-    </thead>
-  )
-
   return (
     <div>
       <div className="queue-header">
@@ -160,7 +160,7 @@ export default function ReviewQueue() {
       {items.length === 0 ? (
         <p className="text-muted">Nothing to review right now.</p>
       ) : grouped ? (
-        groupByAreaFn(items).map(({ area, items: groupItems }) => (
+        groupItemsByArea(items).map(({ area, items: groupItems }) => (
           <div key={area} className="queue-area-group">
             <h3 className="queue-area-header">{area}</h3>
             <table className="queue-table">

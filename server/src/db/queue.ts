@@ -34,7 +34,7 @@ export async function listQueueRowsWithPaths(userId: number): Promise<QueueRowWi
         WHERE ra.user_id = $1
           AND ra.repo_id = p.repo_id
       )
-    GROUP BY p.id, r.id, rr.pr_id, rr.reviewer_github_id
+    GROUP BY p.id, r.id, rr.reviewer_github_id
     ORDER BY
       rr.requested_at ASC,
       p.lines_changed ASC NULLS LAST,
