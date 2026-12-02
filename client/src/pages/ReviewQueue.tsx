@@ -2,13 +2,16 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMe } from '../hooks/useMe'
 import { apiFetch, ApiClientError } from '../api/client'
-import type { QueueResponse, Flags } from 'shared'
+import type { QueueResponse, Flags, HotspotItem } from 'shared'
 import SuggestedForYou from '../components/SuggestedForYou'
+import HotspotBadge from '../components/HotspotBadge'
 
 type QueueState =
   | { status: 'loading' }
   | { status: 'ok'; data: QueueResponse }
   | { status: 'error'; message: string }
+
+type HotspotsState = HotspotItem[] | null
 
 function waitSeverity(hours: number) {
   if (hours >= 72) return 'critical'
@@ -39,6 +42,7 @@ export default function ReviewQueue() {
   const navigate = useNavigate()
   const me = useMe()
   const [queue, setQueue] = useState<QueueState>({ status: 'loading' })
+  const [hotspots, setHotspots] = useState<HotspotsState>(null)
 
   useEffect(() => {
     if (me.status !== 'ok') return
@@ -51,6 +55,9 @@ export default function ReviewQueue() {
           setQueue({ status: 'error', message: err.message })
         }
       })
+    apiFetch<HotspotItem[]>('/api/hotspots')
+      .then((data) => setHotspots(data))
+      .catch(() => setHotspots([]))
   }, [me.status, navigate])
 
   if (me.status === 'loading') return <p className="text-muted">Loading…</p>
@@ -92,6 +99,7 @@ export default function ReviewQueue() {
           <tbody>
             {items.map((item) => {
               const size = sizeChip(item.linesChanged)
+              const hotspot = hotspots?.find((h) => h.prId === item.id)
               return (
                 <tr key={item.id} className={item.isReleaseBlocker ? 'queue-row--blocker' : ''}>
                   <td className="queue-rank-cell">
@@ -100,6 +108,7 @@ export default function ReviewQueue() {
                   <td className="queue-title-cell">
                     <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
                     <FlagBadges flags={item.flags} isReleaseBlocker={item.isReleaseBlocker} />
+                    {hotspot && <HotspotBadge reasons={hotspot.reasons} />}
                   </td>
                   <td className="queue-meta-cell">
                     <span className="queue-mono">{item.repo}</span>

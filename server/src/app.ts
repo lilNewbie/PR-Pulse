@@ -12,6 +12,7 @@ import teamRepoRouter from './modules/team-repo/router'
 import waitingRouter from './modules/waiting/router'
 import ownershipRouter from './modules/ownership/router'
 import growthRouter from './modules/growth/router'
+import hotspotsRouter from './modules/hotspots/router'
 import webhookRouter from './webhook/router'
 
 const app = express()
@@ -36,6 +37,7 @@ app.use(teamRepoRouter)
 app.use(waitingRouter)
 app.use(ownershipRouter)
 app.use(growthRouter)
+app.use(hotspotsRouter)
 
 // Day 3: Authenticated PR details endpoint
 // GET /api/my-prs/:id
