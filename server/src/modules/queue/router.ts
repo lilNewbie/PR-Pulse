@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type { QueueResponse } from 'shared'
 import { requireRole } from '../../middleware/requireRole'
-import { listQueueRows } from '../../db/prs'
+import { listQueueRowsWithPaths } from '../../db/queue'
 import { listAccessibleRepoSyncStatus } from '../../db/repos'
 import { rankQueue } from './rank'
 
@@ -16,7 +16,7 @@ async function handleQueue(
   res: Parameters<Router>[1],
 ): Promise<void> {
   const [rows, repoRows] = await Promise.all([
-    listQueueRows(req.user!.id),
+    listQueueRowsWithPaths(req.user!.id),
     listAccessibleRepoSyncStatus(req.user!.id),
   ])
   const items = rankQueue(rows, req.user!, new Date())
