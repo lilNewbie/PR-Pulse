@@ -17,7 +17,7 @@ export async function getSizeContext(
      JOIN repo_access ra
        ON ra.repo_id = p.repo_id
       AND ra.user_id = $1
-     WHERE p.github_updated_at >= now() - interval '90 days'
+     WHERE COALESCE(p.ready_at, p.github_updated_at) >= now() - interval '90 days'
        AND p.state IN ('open', 'merged')`,
     [userId],
   )

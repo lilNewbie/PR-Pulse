@@ -33,13 +33,21 @@ async function setup(): Promise<{ repoId: number; session: Session }> {
   return { repoId: repo.id, session: { userId: user.id, sessionId } }
 }
 
-async function insertPr(repoId: number, num: number, lines: number, daysAgo = 1): Promise<void> {
+async function insertPr(
+  repoId: number,
+  num: number,
+  lines: number,
+  daysAgo = 1,
+  readyDaysAgo?: number,
+): Promise<void> {
+  const rd = readyDaysAgo ?? daysAgo
   await pool.query(
     `INSERT INTO pull_requests
        (repo_id, number, title, author_github_id, state, is_draft, lines_changed,
-        last_activity_at, github_updated_at, behind_by, base_ref)
-     VALUES ($1, $2, $3, 80001, 'open', false, $4, now(), now() - ($5 * interval '1 day'), 0, 'main')`,
-    [repoId, num, `PR ${num}`, lines, daysAgo],
+        last_activity_at, github_updated_at, ready_at, behind_by, base_ref)
+     VALUES ($1, $2, $3, 80001, 'open', false, $4, now(), now() - ($5 * interval '1 day'),
+             now() - ($6 * interval '1 day'), 0, 'main')`,
+    [repoId, num, `PR ${num}`, lines, daysAgo, rd],
   )
 }
 
@@ -105,6 +113,19 @@ describe('US-24 GET /api/my-prs/size-context', () => {
     // 3 recent PRs + 2 old PRs (91 days ago) → only 3 count → null median
     for (let i = 0; i < 3; i++) await insertPr(repoId, i + 1, 200, 1)
     for (let i = 3; i < 5; i++) await insertPr(repoId, i + 1, 200, 91)
+    const res = await request(app)
+      .get('/api/my-prs/size-context')
+      .set('Cookie', `session=${session.sessionId}`)
+    expect(res.status).toBe(200)
+    expect(res.body.teamMedianLines).toBeNull()
+  })
+
+  it('US-24 AC3: PR opened 91 days ago but recently updated is excluded', async () => {
+    const { repoId, session } = await setup()
+    // 3 recent PRs + 2 PRs opened 91 days ago (ready_at old, github_updated_at = today)
+    for (let i = 0; i < 3; i++) await insertPr(repoId, i + 1, 200, 1)
+    // readyDaysAgo=91 but daysAgo=0 means github_updated_at=now — the old bug would count these
+    for (let i = 3; i < 5; i++) await insertPr(repoId, i + 1, 200, 0, 91)
     const res = await request(app)
       .get('/api/my-prs/size-context')
       .set('Cookie', `session=${session.sessionId}`)
