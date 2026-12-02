@@ -106,18 +106,22 @@ describe('US-18 Team page', () => {
 
   it('US-18 AC4: changing the repo picker requests the API with that repoId', async () => {
     signedInAs('lead')
-    // The Team page also mounts the knowledge-silo (US-28), ownership-drift (US-30) and promotion (US-29) sections,
+    // The Team page also mounts the knowledge-silo (US-28), ready-to-merge (US-27), ownership-drift (US-30) and
+    // promotion (US-29) sections,
     // each with its own endpoint.
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith('/api/team/bottlenecks')) return reply(200, FIXTURE)
       if (url.startsWith('/api/team/promotion-candidates')) return reply(200, [])
       if (url.startsWith('/api/team/knowledge-silos')) return reply(200, [])
+      if (url.startsWith('/api/team/forgotten')) return reply(200, [])
       return reply(200, { repo: 'acme/web', codeownersPath: null, rules: [], teamOwnersSkipped: [] })
     })
     render(<MemoryRouter><Team /></MemoryRouter>)
 
     await screen.findByText('busy-bea')
     expect(fetchMock).toHaveBeenLastCalledWith('/api/team/bottlenecks', expect.anything())
+    // US-27: the team-wide "Ready to merge" section follows the same picker; no repoId for "All repositories".
+    expect(fetchMock).toHaveBeenCalledWith('/api/team/forgotten', expect.anything())
 
     const picker = screen.getByLabelText('Repository')
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual([
@@ -130,6 +134,7 @@ describe('US-18 Team page', () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith('/api/team/bottlenecks?repoId=8', expect.anything()),
     )
+    expect(fetchMock).toHaveBeenCalledWith('/api/team/forgotten?repoId=8', expect.anything())
 
     fireEvent.change(picker, { target: { value: '' } })
     await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith('/api/team/bottlenecks', expect.anything()))

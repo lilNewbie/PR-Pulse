@@ -79,6 +79,14 @@ describe('US-30 Ownership drift section', () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith('/api/team/ownership-drift')) return reply(502, { error: "Couldn't reach GitHub, try again" })
       if (url.startsWith('/api/team/promotion-candidates')) return reply(200, [])
+      if (url.startsWith('/api/team/forgotten')) {
+        return reply(200, [{
+          id: 41, repo: 'acme/api', number: 41, title: 'Add invoice export', url: 'https://github.com/acme/api/pull/41',
+          authorLogin: 'pat', state: 'open', isDraft: false, linesChanged: 80,
+          flags: { stale: false, inactiveHours: 30, conflict: 'no', behindBy: 0 },
+          approvedAt: '2026-11-30T00:00:00.000Z', hoursSinceApproval: 30,
+        }])
+      }
       if (url.startsWith('/api/team/knowledge-silos')) {
         return reply(200, [{ area: 'src/billing', onlyContributor: 'sam', commits: 12, lastCommitAt: '2026-11-20T00:00:00.000Z' }])
       }
@@ -99,5 +107,9 @@ describe('US-30 Ownership drift section', () => {
     expect(await within(silos).findByText('@sam')).toBeTruthy()
     expect(within(silos).getByText('src/billing')).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith('/api/team/knowledge-silos?repoId=7', expect.anything())
+    // US-27 team section, same page and picker, also still loads.
+    const readyToMerge = screen.getByRole('region', { name: 'Ready to merge' })
+    expect(await within(readyToMerge).findByRole('link', { name: 'Add invoice export' })).toBeTruthy()
+    expect(within(readyToMerge).getByText('30h')).toBeTruthy()
   })
 })

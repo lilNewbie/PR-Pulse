@@ -6,6 +6,7 @@ import { apiFetch, ApiClientError } from '../api/client'
 import { useMe } from '../hooks/useMe'
 import OwnershipDrift from '../components/OwnershipDrift'
 import KnowledgeSilos from '../components/KnowledgeSilos'
+import ForgottenPrs from '../components/ForgottenPrs'
 
 export const LEAD_ONLY_MESSAGE = 'Only a Lead can view team bottlenecks'
 
@@ -344,6 +345,7 @@ export default function Team() {
       )}
       {/* Each section below loads on its own; one failing doesn't break the page. */}
       {isLead && <KnowledgeSilos repoId={repoId} />}
+      {isLead && <ForgottenPrs scope="team" repoId={repoId} />}
       {isLead && <OwnershipDrift repoId={repoId} />}
       {isLead && <ReadyToPromote />}
     </section>
