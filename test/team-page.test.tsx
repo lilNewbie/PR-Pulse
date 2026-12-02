@@ -106,10 +106,12 @@ describe('US-18 Team page', () => {
 
   it('US-18 AC4: changing the repo picker requests the API with that repoId', async () => {
     signedInAs('lead')
-    // The Team page also mounts the ownership-drift (US-30) and promotion (US-29) sections, each with its own endpoint.
+    // The Team page also mounts the knowledge-silo (US-28), ownership-drift (US-30) and promotion (US-29) sections,
+    // each with its own endpoint.
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith('/api/team/bottlenecks')) return reply(200, FIXTURE)
       if (url.startsWith('/api/team/promotion-candidates')) return reply(200, [])
+      if (url.startsWith('/api/team/knowledge-silos')) return reply(200, [])
       return reply(200, { repo: 'acme/web', codeownersPath: null, rules: [], teamOwnersSkipped: [] })
     })
     render(<MemoryRouter><Team /></MemoryRouter>)

@@ -79,6 +79,9 @@ describe('US-30 Ownership drift section', () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith('/api/team/ownership-drift')) return reply(502, { error: "Couldn't reach GitHub, try again" })
       if (url.startsWith('/api/team/promotion-candidates')) return reply(200, [])
+      if (url.startsWith('/api/team/knowledge-silos')) {
+        return reply(200, [{ area: 'src/billing', onlyContributor: 'sam', commits: 12, lastCommitAt: '2026-11-20T00:00:00.000Z' }])
+      }
       return reply(200, BOTTLENECKS)
     })
     render(<MemoryRouter><Team /></MemoryRouter>)
@@ -91,5 +94,10 @@ describe('US-30 Ownership drift section', () => {
     const section = screen.getByRole('region', { name: 'Ownership drift' })
     expect(await within(section).findByText("Couldn't reach GitHub, try again")).toBeTruthy()
     expect(await screen.findByText('No open review requests')).toBeTruthy()
+    // US-28 section, mounted on the same page with the same repo picker, still loads.
+    const silos = screen.getByRole('region', { name: 'Knowledge silo map' })
+    expect(await within(silos).findByText('@sam')).toBeTruthy()
+    expect(within(silos).getByText('src/billing')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledWith('/api/team/knowledge-silos?repoId=7', expect.anything())
   })
 })
