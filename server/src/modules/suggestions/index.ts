@@ -102,13 +102,13 @@ export function rankCandidates(rows: CandidateFileRow[]): ReviewerCandidate[] {
 
 export type CandidatesResult =
   | { status: 'ok'; candidates: ReviewerCandidate[] }
-  | { status: 'not_found' | 'not_author' | 'no_access' }
+  | { status: 'not_found' | 'not_author' }
 
-// US-26: who the PR's author (or a Lead) could ask to review it.
+// US-26: who the PR's author (or a Lead) could ask to review it. A PR in a repo the caller can't access is
+// reported as not found, before the authorship check, so the answer never reveals that the PR exists.
 export async function getReviewerCandidates(user: SessionUser, prId: number): Promise<CandidatesResult> {
   const target = await findCandidateTarget(user.id, prId)
-  if (!target) return { status: 'not_found' }
+  if (!target || !target.accessible) return { status: 'not_found' }
   if (Number(target.author_github_id) !== user.githubId && user.role !== 'lead') return { status: 'not_author' }
-  if (!target.accessible) return { status: 'no_access' }
   return { status: 'ok', candidates: rankCandidates(await listCandidateFileRows(user.id, prId)) }
 }

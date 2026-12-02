@@ -52,7 +52,8 @@ router.post('/api/suggestions/:prId/dismiss', requireRole('reviewer'), async (re
 })
 
 // Any signed-in user; the module checks the caller is the PR's author or a Lead (design-next section 3).
-// 404 unknown PR, 403 not the author and not a Lead, 403 no access to the repo, else up to 3 candidates.
+// 404 unknown PR or a PR in a repo the caller can't access (design-next section 3 lists only 403 and 404),
+// 403 not the author and not a Lead, else up to 3 candidates.
 router.get('/api/my-prs/:id/reviewer-candidates', requireSession, async (req, res, next) => {
   const prId = prIdSchema.safeParse(req.params.id)
   if (!prId.success) {
@@ -65,10 +66,8 @@ router.get('/api/my-prs/:id/reviewer-candidates', requireSession, async (req, re
       res.json(result.candidates)
     } else if (result.status === 'not_found') {
       res.status(404).json({ error: 'PR not found' })
-    } else if (result.status === 'not_author') {
-      res.status(403).json({ error: "Only the PR's author or a Lead can see reviewer candidates" })
     } else {
-      res.status(403).json({ error: "You don't have access to this repository" })
+      res.status(403).json({ error: "Only the PR's author or a Lead can see reviewer candidates" })
     }
   } catch (err) {
     next(err)

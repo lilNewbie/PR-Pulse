@@ -658,7 +658,7 @@ describe('US-26 GET /api/my-prs/:id/reviewer-candidates', () => {
     expect((await candidatesFor(prId, AUTHOR)).status).toBe(200)
   })
 
-  it('US-26 AC4: no session gets 401; an unknown PR gets 404; a Lead without access to the repo gets 403', async () => {
+  it('US-26 AC4: no session gets 401; an unknown PR gets 404', async () => {
     const prId = await createPr(['src/a.ts'])
     expect((await request(app).get(`/api/my-prs/${prId}/reviewer-candidates`)).status).toBe(401)
 
@@ -666,11 +666,16 @@ describe('US-26 GET /api/my-prs/:id/reviewer-candidates', () => {
     expect(missing.status).toBe(404)
     expect(missing.body).toEqual({ error: 'PR not found' })
     expect((await request(app).get('/api/my-prs/abc/reviewer-candidates').set('Cookie', `session=${await sessionFor(AUTHOR)}`)).status).toBe(404)
+  })
 
+  it('a PR in a repo I cannot access answers exactly like a missing PR, so its existence never leaks', async () => {
     const hidden = await createPr(['src/a.ts'], { repo: hiddenRepoId })
-    const res = await candidatesFor(hidden, LEAD)
-    expect(res.status).toBe(403)
-    expect(res.body).toEqual({ error: "You don't have access to this repository" })
+    const missing = await candidatesFor(999999, ME)
+    for (const caller of [ME, PA, LEAD]) {
+      const res = await candidatesFor(hidden, caller)
+      expect(res.status).toBe(missing.status)
+      expect(res.body).toEqual(missing.body)
+    }
   })
 
   it('US-26 AC5: the author, PR Authors and bots are never candidates', async () => {
