@@ -553,6 +553,156 @@ describe('US-25 busy users in suggestions', () => {
   })
 })
 
+describe('US-26 GET /api/my-prs/:id/reviewer-candidates', () => {
+  const BOB = 3010
+  const CAROL = 3011
+
+  beforeEach(async () => {
+    await setupTeam()
+    await createUser(BOB, 'bob', 'reviewer')
+    await createUser(CAROL, 'carol', 'lead')
+    await grantAccess(BOB, repoId)
+    await grantAccess(CAROL, repoId)
+  })
+
+  async function candidatesFor(prId: number, callerGithubId = AUTHOR) {
+    return request(app)
+      .get(`/api/my-prs/${prId}/reviewer-candidates`)
+      .set('Cookie', `session=${await sessionFor(callerGithubId)}`)
+  }
+
+  it('US-26 AC1: up to 3 candidates, each with the files they know, open reviews and busy status', async () => {
+    const prId = await createPr(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await touch('src/b.ts', 'me', hoursAgo(2))
+    await touch('src/c.ts', 'alice', hoursAgo(3))
+    await touch('src/d.ts', 'bob', hoursAgo(4))
+    await touch('src/e.ts', 'carol', hoursAgo(5))
+    await giveLoad(ALICE, 1)
+    await giveLoad(BOB, 2)
+
+    const res = await candidatesFor(prId)
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual([
+      {
+        login: 'me',
+        filesWon: 2,
+        reasons: [
+          { path: 'src/a.ts', lastCommitAt: expect.any(String) },
+          { path: 'src/b.ts', lastCommitAt: expect.any(String) },
+        ],
+        openRequests: 0,
+        busy: false,
+        alreadyRequested: false,
+      },
+      // One file each: fewest open requests first, so carol (0) beats alice (1); bob (2) is the 4th and is dropped.
+      { login: 'carol', filesWon: 1, reasons: [{ path: 'src/e.ts', lastCommitAt: expect.any(String) }], openRequests: 0, busy: false, alreadyRequested: false },
+      { login: 'alice', filesWon: 1, reasons: [{ path: 'src/c.ts', lastCommitAt: expect.any(String) }], openRequests: 1, busy: false, alreadyRequested: false },
+    ])
+  })
+
+  it('US-26 AC1: reasons carry the last commit date, newest first, at most 3', async () => {
+    const prId = await createPr(['a/1.ts', 'a/2.ts', 'a/3.ts', 'a/4.ts'])
+    const times = [4, 1, 3, 2].map(hoursAgo)
+    for (const [i, at] of times.entries()) await touch(`a/${i + 1}.ts`, 'me', at)
+
+    const [me] = (await candidatesFor(prId)).body
+    expect(me.filesWon).toBe(4)
+    expect(me.reasons).toEqual([
+      { path: 'a/2.ts', lastCommitAt: times[1].toISOString() },
+      { path: 'a/4.ts', lastCommitAt: times[3].toISOString() },
+      { path: 'a/3.ts', lastCommitAt: times[2].toISOString() },
+    ])
+  })
+
+  it('US-25: a busy candidate is listed after available ones, marked busy', async () => {
+    const prId = await createPr(['src/a.ts', 'src/b.ts', 'src/c.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await touch('src/b.ts', 'me', hoursAgo(1))
+    await touch('src/c.ts', 'alice', hoursAgo(1))
+    await setBusy(ME, true)
+
+    const res = await candidatesFor(prId)
+    expect(res.body.map((c: { login: string; busy: boolean; filesWon: number }) => [c.login, c.busy, c.filesWon])).toEqual([
+      ['alice', false, 1],
+      ['me', true, 2],
+    ])
+  })
+
+  it('US-26 AC2: a candidate who already has a request on this PR is marked as already requested', async () => {
+    const prId = await createPr(['src/a.ts', 'src/b.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await touch('src/b.ts', 'alice', hoursAgo(1))
+    await requestReview(prId, ALICE)
+
+    const res = await candidatesFor(prId)
+    const byLogin = Object.fromEntries(res.body.map((c: { login: string; alreadyRequested: boolean }) => [c.login, c.alreadyRequested]))
+    expect(byLogin).toEqual({ me: false, alice: true })
+  })
+
+  it('US-26 AC3: nobody eligible has touched the files: an empty list', async () => {
+    const prId = await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'someone-outside-the-team', hoursAgo(1))
+    const res = await candidatesFor(prId)
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual([])
+  })
+
+  it('US-26 AC4: a teammate who is not the author or a Lead gets 403; a Lead and the author get 200', async () => {
+    const prId = await createPr(['src/a.ts'])
+    const other = await candidatesFor(prId, ME)
+    expect(other.status).toBe(403)
+    expect(other.body).toEqual({ error: "Only the PR's author or a Lead can see reviewer candidates" })
+    expect((await candidatesFor(prId, PA)).status).toBe(403)
+    expect((await candidatesFor(prId, LEAD)).status).toBe(200)
+    expect((await candidatesFor(prId, AUTHOR)).status).toBe(200)
+  })
+
+  it('US-26 AC4: no session gets 401; an unknown PR gets 404; a Lead without access to the repo gets 403', async () => {
+    const prId = await createPr(['src/a.ts'])
+    expect((await request(app).get(`/api/my-prs/${prId}/reviewer-candidates`)).status).toBe(401)
+
+    const missing = await candidatesFor(999999)
+    expect(missing.status).toBe(404)
+    expect(missing.body).toEqual({ error: 'PR not found' })
+    expect((await request(app).get('/api/my-prs/abc/reviewer-candidates').set('Cookie', `session=${await sessionFor(AUTHOR)}`)).status).toBe(404)
+
+    const hidden = await createPr(['src/a.ts'], { repo: hiddenRepoId })
+    const res = await candidatesFor(hidden, LEAD)
+    expect(res.status).toBe(403)
+    expect(res.body).toEqual({ error: "You don't have access to this repository" })
+  })
+
+  it('US-26 AC5: the author, PR Authors and bots are never candidates', async () => {
+    const prId = await createPr(['src/a.ts', 'src/b.ts', 'src/c.ts'])
+    await createUser(3020, 'deploy-bot[bot]', 'reviewer')
+    await touch('src/a.ts', 'author', hoursAgo(1)) // the PR's author
+    await touch('src/a.ts', 'pa-user', hoursAgo(2)) // PR Author role
+    await touch('src/a.ts', 'deploy-bot[bot]', hoursAgo(3)) // bot
+    await touch('src/a.ts', 'alice', hoursAgo(9))
+    await touch('src/b.ts', 'author', hoursAgo(1))
+    await touch('src/c.ts', 'pa-user', hoursAgo(1))
+
+    const res = await candidatesFor(prId)
+    expect(res.body.map((c: { login: string }) => c.login)).toEqual(['alice'])
+    expect(res.body[0].filesWon).toBe(1)
+  })
+
+  it('reuses the US-19 rule: the least-loaded of the 3 most recent touchers wins each file', async () => {
+    const prId = await createPr(['src/a.ts'])
+    await touch('src/a.ts', 'me', hoursAgo(1))
+    await touch('src/a.ts', 'alice', hoursAgo(2))
+    await touch('src/a.ts', 'bob', hoursAgo(3))
+    await touch('src/a.ts', 'carol', hoursAgo(4)) // 4th most recent, idle, but not considered
+    await giveLoad(ME, 3)
+    await giveLoad(ALICE, 1)
+    await giveLoad(BOB, 2)
+
+    const res = await candidatesFor(prId)
+    expect(res.body.map((c: { login: string }) => c.login)).toEqual(['alice'])
+  })
+})
+
 describe('directoryOf', () => {
   it('matches design-extension section 1', () => {
     expect(directoryOf('src/auth/session.ts')).toBe('src/auth')

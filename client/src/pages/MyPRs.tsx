@@ -4,6 +4,7 @@ import { Navigate } from 'react-router-dom'
 import type { Flags, MyPrsResponse, PrSummary } from 'shared'
 import { apiFetch, ApiClientError } from '../api/client'
 import WaitingOn from '../components/WaitingOn'
+import ReviewerCandidates from '../components/ReviewerCandidates'
 
 type State =
   | { status: 'loading' }
@@ -65,6 +66,8 @@ function PrRow({ pr }: { pr: PrSummary }) {
       </div>
       {/* US-21: who this PR is waiting on (Alan's component; drafts render nothing). */}
       <WaitingOn pr={pr} />
+      {/* US-26: who is best placed to review it, with busy status (US-25). */}
+      <ReviewerCandidates prId={pr.id} />
     </li>
   )
 }
