@@ -1,0 +1,4 @@
+# Offline fixture for US-30 ownership-drift tests (not a real GitHub CODEOWNERS file).
+/src/auth/ @demo_reviewer_1
+/src/billing/ @demo_reviewer_2
+/src/shared/ @demo_reviewer_3
