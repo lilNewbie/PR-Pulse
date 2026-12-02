@@ -13,6 +13,7 @@ import waitingRouter from './modules/waiting/router'
 import ownershipRouter from './modules/ownership/router'
 import growthRouter from './modules/growth/router'
 import hotspotsRouter from './modules/hotspots/router'
+import knowledgeSilosRouter from './modules/team/knowledge-silos-router'
 import webhookRouter from './webhook/router'
 
 const app = express()
@@ -35,6 +36,7 @@ app.use(deploymentsRouter)
 app.use(expertiseRouter)
 app.use(teamRepoRouter)
 app.use(waitingRouter)
+app.use(knowledgeSilosRouter)
 app.use(ownershipRouter)
 app.use(growthRouter)
 app.use(hotspotsRouter)
