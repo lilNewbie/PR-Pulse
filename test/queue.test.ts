@@ -3,19 +3,19 @@ import request from 'supertest'
 import app from '../server/src/app'
 import pool from '../server/src/db/pool'
 import { encrypt } from '../server/src/lib/crypto'
-import { rankQueue } from '../server/src/modules/queue/rank'
-import type { QueueRow } from '../server/src/db/types'
+import { rankQueue, computeArea } from '../server/src/modules/queue/rank'
+import type { QueueRowWithPaths } from '../server/src/db/queue'
 import type { Role } from 'shared'
 
-vi.mock('../server/src/db/prs', () => ({
-  listQueueRows: vi.fn(),
+vi.mock('../server/src/db/queue', () => ({
+  listQueueRowsWithPaths: vi.fn(),
 }))
 
 vi.mock('../server/src/db/repos', () => ({
   listAccessibleRepoSyncStatus: vi.fn(),
 }))
 
-import * as prsDb from '../server/src/db/prs'
+import * as queueDb from '../server/src/db/queue'
 import * as reposDb from '../server/src/db/repos'
 
 const NOW = new Date('2026-01-01T12:00:00Z')
@@ -25,7 +25,7 @@ function h(hours: number): Date {
   return new Date(NOW.getTime() - hours * 60 * 60 * 1000)
 }
 
-function makeRow(overrides: Partial<QueueRow> & { id: number }): QueueRow {
+function makeRow(overrides: Partial<QueueRowWithPaths> & { id: number }): QueueRowWithPaths {
   return {
     repo_id: 1,
     repo_full_name: 'org/repo',
@@ -43,10 +43,13 @@ function makeRow(overrides: Partial<QueueRow> & { id: number }): QueueRow {
     base_ref: 'main',
     merge_commit_sha: null,
     merged_at: null,
+    head_sha: null,
+    checks_state: 'none',
     is_release_blocker: false,
     requested_at: h(5),
     sync_status: 'ok',
     last_synced_at: null,
+    pr_paths: [],
     ...overrides,
   }
 }
@@ -171,7 +174,7 @@ describe('US-07 rankQueue', () => {
 describe('US-07 GET /api/queue', () => {
   beforeEach(async () => {
     await cleanTables()
-    vi.mocked(prsDb.listQueueRows).mockResolvedValue([])
+    vi.mocked(queueDb.listQueueRowsWithPaths).mockResolvedValue([])
     vi.mocked(reposDb.listAccessibleRepoSyncStatus).mockResolvedValue([])
   })
 
@@ -200,7 +203,6 @@ describe('US-07 GET /api/queue', () => {
   it('US-07 AC7: syncWarning:true even on empty queue when a repo sync has failed', async () => {
     const { sessionId } = await createUserWithSession()
     const syncedAt = new Date('2026-01-01T10:00:00Z')
-    // queue is empty, but a repo has a sync problem
     vi.mocked(reposDb.listAccessibleRepoSyncStatus).mockResolvedValue([
       { sync_status: 'rate_limited', last_synced_at: syncedAt },
     ])
@@ -209,5 +211,72 @@ describe('US-07 GET /api/queue', () => {
     expect(res.body.items).toEqual([])
     expect(res.body.syncWarning).toBe(true)
     expect(res.body.lastSyncedAt).toBe(syncedAt.toISOString())
+  })
+})
+
+// ─── US-23 ───────────────────────────────────────────────────────────────────
+
+describe('US-23 computeArea', () => {
+  it('US-23: two-segment path returns first two segments', () => {
+    expect(computeArea(['src/auth/session.ts', 'src/auth/token.ts'])).toBe('src/auth')
+  })
+
+  it('US-23: top-level file returns /', () => {
+    expect(computeArea(['index.ts'])).toBe('/')
+  })
+
+  it('US-23: empty paths returns /', () => {
+    expect(computeArea([])).toBe('/')
+  })
+
+  it('US-23 AC3: tie in file count → alphabetically first area wins', () => {
+    // src/auth has 1 file, src/billing has 1 file → src/auth wins (alphabetically first)
+    expect(computeArea(['src/auth/session.ts', 'src/billing/invoice.ts'])).toBe('src/auth')
+  })
+
+  it('US-23 AC3: majority area wins over tie', () => {
+    // src/auth has 2 files, client/pages has 1 file → src/auth wins
+    expect(computeArea(['src/auth/session.ts', 'src/auth/token.ts', 'client/pages/Login.tsx'])).toBe('src/auth')
+  })
+})
+
+describe('US-23 rankQueue areas', () => {
+  it('US-23 AC1: items get correct areas from pr_paths', () => {
+    const rows = [
+      makeRow({ id: 1, pr_paths: ['src/auth/session.ts', 'src/auth/token.ts'] }),
+      makeRow({ id: 2, pr_paths: ['src/auth/middleware.ts', 'src/auth/util.ts'] }),
+      makeRow({ id: 3, pr_paths: ['client/pages/Login.tsx', 'client/pages/Home.tsx'] }),
+    ]
+    const items = rankQueue(rows, ME, NOW)
+    const byId = Object.fromEntries(items.map((i) => [i.id, i.area]))
+    expect(byId[1]).toBe('src/auth')
+    expect(byId[2]).toBe('src/auth')
+    expect(byId[3]).toBe('client/pages')
+  })
+
+  it('US-23 AC4: no pr_paths → area defaults to /', () => {
+    const rows = [makeRow({ id: 1 })]
+    const items = rankQueue(rows, ME, NOW)
+    expect(items[0].area).toBe('/')
+  })
+})
+
+describe('US-23 GET /api/queue returns area per item', () => {
+  beforeEach(async () => {
+    await cleanTables()
+    vi.mocked(reposDb.listAccessibleRepoSyncStatus).mockResolvedValue([])
+  })
+
+  it('US-23 AC1: response items include area field', async () => {
+    const { sessionId } = await createUserWithSession()
+    vi.mocked(queueDb.listQueueRowsWithPaths).mockResolvedValue([
+      makeRow({ id: 1, pr_paths: ['src/auth/session.ts', 'src/auth/token.ts'] }),
+      makeRow({ id: 2, pr_paths: ['client/pages/Login.tsx'] }),
+    ])
+    const res = await request(app).get('/api/queue').set('Cookie', `session=${sessionId}`)
+    expect(res.status).toBe(200)
+    const areas = res.body.items.map((i: { area: string }) => i.area)
+    expect(areas).toContain('src/auth')
+    expect(areas).toContain('client/pages')
   })
 })

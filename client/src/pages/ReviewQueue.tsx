@@ -38,11 +38,26 @@ function FlagBadges({ flags, isReleaseBlocker }: { flags: Flags; isReleaseBlocke
   return <div className="queue-flags">{chips}</div>
 }
 
+function groupByAreaFn(items: QueueResponse['items']): { area: string; items: QueueResponse['items'] }[] {
+  const map = new Map<string, QueueResponse['items']>()
+  for (const item of items) {
+    const a = item.area || '/'
+    if (!map.has(a)) map.set(a, [])
+    map.get(a)!.push(item)
+  }
+  return Array.from(map.entries())
+    .map(([area, groupItems]) => ({ area, items: groupItems }))
+    .sort((a, b) => a.items[0].position - b.items[0].position)
+}
+
 export default function ReviewQueue() {
   const navigate = useNavigate()
   const me = useMe()
   const [queue, setQueue] = useState<QueueState>({ status: 'loading' })
   const [hotspots, setHotspots] = useState<HotspotsState>(null)
+  const [grouped, setGrouped] = useState<boolean>(() => {
+    try { return localStorage.getItem('pr-pulse:group-by-area') === 'true' } catch { return false }
+  })
 
   useEffect(() => {
     if (me.status !== 'ok') return
@@ -74,9 +89,68 @@ export default function ReviewQueue() {
 
   const { items, syncWarning, lastSyncedAt } = queue.data
 
+  function toggleGroup() {
+    const next = !grouped
+    setGrouped(next)
+    try { localStorage.setItem('pr-pulse:group-by-area', String(next)) } catch {}
+  }
+
+  function renderRows(rowItems: typeof items) {
+    return rowItems.map((item) => {
+      const size = sizeChip(item.linesChanged)
+      const hotspot = hotspots?.find((h) => h.prId === item.id)
+      return (
+        <tr key={item.id} className={item.isReleaseBlocker ? 'queue-row--blocker' : ''}>
+          <td className="queue-rank-cell">
+            <span className="rank-badge">{item.position}</span>
+          </td>
+          <td className="queue-title-cell">
+            <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+            <FlagBadges flags={item.flags} isReleaseBlocker={item.isReleaseBlocker} />
+            {hotspot && <HotspotBadge reasons={hotspot.reasons} />}
+          </td>
+          <td className="queue-meta-cell">
+            <span className="queue-mono">{item.repo}</span>
+            <span className="queue-author">@{item.authorLogin}</span>
+          </td>
+          <td>
+            <span className={`wait-pill wait-pill--${waitSeverity(item.waitingHours)}`}>
+              ⏱ {item.waitingHours}h
+            </span>
+          </td>
+          <td>
+            <span className={`badge ${size.cls}`}>{size.label}</span>
+          </td>
+        </tr>
+      )
+    })
+  }
+
+  const tableHead = (
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Title</th>
+        <th>Repo · Author</th>
+        <th>Wait</th>
+        <th>Size</th>
+      </tr>
+    </thead>
+  )
+
   return (
     <div>
-      <h2 className="page-title">Review Queue</h2>
+      <div className="queue-header">
+        <h2 className="page-title">Review Queue</h2>
+        {items.length > 0 && (
+          <button
+            className={`btn-toggle ${grouped ? 'btn-toggle--active' : ''}`}
+            onClick={toggleGroup}
+          >
+            Group by area
+          </button>
+        )}
+      </div>
       {syncWarning && (
         <div className="sync-warning">
           ⚠ Repositories out of sync — last synced{' '}
@@ -85,47 +159,20 @@ export default function ReviewQueue() {
       )}
       {items.length === 0 ? (
         <p className="text-muted">Nothing to review right now.</p>
+      ) : grouped ? (
+        groupByAreaFn(items).map(({ area, items: groupItems }) => (
+          <div key={area} className="queue-area-group">
+            <h3 className="queue-area-header">{area}</h3>
+            <table className="queue-table">
+              {tableHead}
+              <tbody>{renderRows(groupItems)}</tbody>
+            </table>
+          </div>
+        ))
       ) : (
         <table className="queue-table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Title</th>
-              <th>Repo · Author</th>
-              <th>Wait</th>
-              <th>Size</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => {
-              const size = sizeChip(item.linesChanged)
-              const hotspot = hotspots?.find((h) => h.prId === item.id)
-              return (
-                <tr key={item.id} className={item.isReleaseBlocker ? 'queue-row--blocker' : ''}>
-                  <td className="queue-rank-cell">
-                    <span className="rank-badge">{item.position}</span>
-                  </td>
-                  <td className="queue-title-cell">
-                    <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
-                    <FlagBadges flags={item.flags} isReleaseBlocker={item.isReleaseBlocker} />
-                    {hotspot && <HotspotBadge reasons={hotspot.reasons} />}
-                  </td>
-                  <td className="queue-meta-cell">
-                    <span className="queue-mono">{item.repo}</span>
-                    <span className="queue-author">@{item.authorLogin}</span>
-                  </td>
-                  <td>
-                    <span className={`wait-pill wait-pill--${waitSeverity(item.waitingHours)}`}>
-                      ⏱ {item.waitingHours}h
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${size.cls}`}>{size.label}</span>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
+          {tableHead}
+          <tbody>{renderRows(items)}</tbody>
         </table>
       )}
       {/* US-11, US-19, US-20: suggestions are for Reviewers and Leads; the API returns 403 to PR Authors. */}
