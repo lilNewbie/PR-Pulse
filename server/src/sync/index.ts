@@ -12,8 +12,10 @@ import {
   setRetryAfter,
   upsertPr,
   withTransaction,
+  type ChecksState,
   type FileTouch,
   type PrSnapshot,
+  type RequestEvent,
   type SyncRepo,
 } from '../db/prWrites'
 
@@ -41,6 +43,65 @@ async function tokenFor(repo: SyncRepo): Promise<string> {
   return getGitHubToken(repo.connectedBy)
 }
 
+// ---- Checks (US-27, design-next 5.6) ----
+
+const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'])
+
+// Pure: the head commit's checks as one state. Any failure → failure; otherwise anything still running → pending;
+// otherwise any pass → success; nothing at all → none. Neutral, skipped and stale runs count as nothing.
+// A combined status with no statuses says 'pending'; GitHub means "nothing reported", so it counts as nothing too.
+export function checksStateOf(runs: gh.GhCheckRun[], combined: gh.GhCombinedStatus): ChecksState {
+  const states: ChecksState[] = runs.map((r) => {
+    if (r.status !== 'completed') return 'pending'
+    if (r.conclusion && FAILED_CONCLUSIONS.has(r.conclusion)) return 'failure'
+    return r.conclusion === 'success' ? 'success' : 'none'
+  })
+  if (combined.total_count > 0) {
+    states.push(
+      combined.state === 'failure' || combined.state === 'error'
+        ? 'failure'
+        : combined.state === 'pending'
+          ? 'pending'
+          : combined.state === 'success'
+            ? 'success'
+            : 'none',
+    )
+  }
+  for (const state of ['failure', 'pending', 'success'] as const) if (states.includes(state)) return state
+  return 'none'
+}
+
+async function fetchChecksState(token: string, repo: SyncRepo, sha: string): Promise<ChecksState> {
+  const [runs, combined] = await Promise.all([
+    gh.listCheckRuns(token, repo.owner, repo.name, sha),
+    gh.getCombinedStatus(token, repo.owner, repo.name, sha),
+  ])
+  return checksStateOf(runs, combined)
+}
+
+// ---- Review-request history (T-1, design-next 5.10) ----
+
+// Pure: the log entries GitHub's history implies. Team requests have no reviewer and are skipped;
+// pending reviews have no submission time and are skipped.
+export function requestEventsOf(events: gh.GhIssueEvent[], reviews: gh.GhReview[]): RequestEvent[] {
+  const out: RequestEvent[] = []
+  for (const e of events) {
+    if (!e.requested_reviewer) continue
+    if (e.event === 'review_requested' || e.event === 'review_request_removed') {
+      out.push({
+        reviewerGithubId: e.requested_reviewer.id,
+        event: e.event === 'review_requested' ? 'requested' : 'removed',
+        occurredAt: new Date(e.created_at),
+      })
+    }
+  }
+  for (const r of reviews) {
+    if (r.state === 'PENDING' || !r.submitted_at || !r.user) continue
+    out.push({ reviewerGithubId: r.user.id, event: 'reviewed', occurredAt: new Date(r.submitted_at) })
+  }
+  return out
+}
+
 const latest = (dates: (string | null | undefined)[]): Date =>
   new Date(Math.max(...dates.filter((d): d is string => !!d).map((d) => Date.parse(d))))
 
@@ -49,13 +110,16 @@ async function fetchSnapshot(token: string, repo: SyncRepo, prNumber: number): P
   const { owner, name } = repo
   const pull = await gh.getPull(token, owner, name, prNumber)
   const isOpen = pull.state === 'open'
-  const [reviews, behindBy, commitDate, commentDate, files] = await Promise.all([
+  const [reviews, behindBy, commitDate, commentDate, files, checksState, issueEvents] = await Promise.all([
     gh.listReviews(token, owner, name, prNumber),
     isOpen ? gh.getBehindBy(token, owner, name, pull.base.ref, pull.head.sha) : Promise.resolve(0),
     gh.getCommitDate(token, owner, name, pull.head.sha),
     gh.getLatestCommentDate(token, owner, name, prNumber),
     // Only open PRs get suggestions, so a closed PR keeps the files it had.
     isOpen ? gh.listPullFiles(token, owner, name, prNumber) : Promise.resolve(null),
+    // Checks only matter while a PR is open (US-27), so a closed PR keeps its stored state.
+    isOpen ? fetchChecksState(token, repo, pull.head.sha) : Promise.resolve(null),
+    gh.listIssueEvents(token, owner, name, prNumber),
   ])
 
   const submitted = reviews
@@ -87,6 +151,9 @@ async function fetchSnapshot(token: string, repo: SyncRepo, prNumber: number): P
     reviews: submitted,
     isReleaseBlocker: (pull.labels ?? []).some((l) => l.name === RELEASE_BLOCKER_LABEL),
     files,
+    headSha: pull.head.sha,
+    checksState,
+    requestEvents: requestEventsOf(issueEvents, reviews),
   }
 }
 
