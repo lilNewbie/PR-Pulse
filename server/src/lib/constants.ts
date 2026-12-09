@@ -1,4 +1,4 @@
-export const OVERLOAD_THRESHOLD = 4
+export const OVERLOAD_THRESHOLD = 10
 
 // design-next section 1
 export const HOTSPOT_DAYS = 14
