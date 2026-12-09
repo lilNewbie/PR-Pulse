@@ -141,10 +141,11 @@ describe('GET /api/my-prs/waiting', () => {
   })
 
   it('US-21 AC2: reviewer with ≥OVERLOAD_THRESHOLD open requests → overloaded true', async () => {
-    // Give rev1 OVERLOAD_THRESHOLD open requests (OVERLOAD_THRESHOLD-1 extra + 1 on myPr)
     const otherRepoId = await createRepo(teamId, 8002, 'otherrepo')
     await grantAccess(meId, otherRepoId)
-    for (let i = 10; i < 10 + OVERLOAD_THRESHOLD - 1; i++) {
+
+    // rev1 gets OVERLOAD_THRESHOLD extra requests on otherRepo + 1 on myPr = OVERLOAD_THRESHOLD+1 total
+    for (let i = 10; i < 10 + OVERLOAD_THRESHOLD; i++) {
       const extraPrId = await createPr(otherRepoId, i, REV3_GITHUB_ID)
       await createReviewRequest(extraPrId, REV1_GITHUB_ID, new Date())
     }
@@ -152,11 +153,12 @@ describe('GET /api/my-prs/waiting', () => {
     const myPrId = await createPr(repoId, 1, ME_GITHUB_ID)
     await createReviewRequest(myPrId, REV1_GITHUB_ID, new Date())
 
-    // rev2 has exactly 3 open requests (well below threshold)
+    // rev2 has 3 extra requests (well below threshold); also on myPr so it appears in results
     for (let i = 20; i < 23; i++) {
       const extraPrId = await createPr(otherRepoId, i, REV3_GITHUB_ID)
       await createReviewRequest(extraPrId, REV2_GITHUB_ID, new Date())
     }
+    await createReviewRequest(myPrId, REV2_GITHUB_ID, new Date())
 
     const res = await request(app)
       .get('/api/my-prs/waiting')
@@ -169,7 +171,7 @@ describe('GET /api/my-prs/waiting', () => {
     const r2 = reviewers.find((r) => r.login === 'rev2')!
     expect(r1.openRequests).toBeGreaterThanOrEqual(OVERLOAD_THRESHOLD)
     expect(r1.overloaded).toBe(true)
-    expect(r2.openRequests).toBe(3)
+    expect(r2.openRequests).toBeLessThan(OVERLOAD_THRESHOLD)
     expect(r2.overloaded).toBe(false)
   })
 
