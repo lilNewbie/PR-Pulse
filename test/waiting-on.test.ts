@@ -3,6 +3,7 @@ import request from 'supertest'
 import app from '../server/src/app'
 import pool from '../server/src/db/pool'
 import { encrypt } from '../server/src/lib/crypto'
+import { OVERLOAD_THRESHOLD } from '../server/src/lib/constants'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -139,12 +140,11 @@ describe('GET /api/my-prs/waiting', () => {
     expect(item.reviewers[1].waitingHours).toBeGreaterThanOrEqual(4)
   })
 
-  it('US-21 AC2: reviewer with ≥4 open requests → overloaded true; exactly 3 → false', async () => {
-    // Give rev1 4 open requests across other PRs (by others) so they are overloaded
+  it('US-21 AC2: reviewer with ≥OVERLOAD_THRESHOLD open requests → overloaded true', async () => {
+    // Give rev1 OVERLOAD_THRESHOLD open requests (OVERLOAD_THRESHOLD-1 extra + 1 on myPr)
     const otherRepoId = await createRepo(teamId, 8002, 'otherrepo')
     await grantAccess(meId, otherRepoId)
-    for (let i = 10; i < 14; i++) {
-      // PRs authored by rev3 so they don't appear in my results
+    for (let i = 10; i < 10 + OVERLOAD_THRESHOLD - 1; i++) {
       const extraPrId = await createPr(otherRepoId, i, REV3_GITHUB_ID)
       await createReviewRequest(extraPrId, REV1_GITHUB_ID, new Date())
     }
@@ -152,12 +152,11 @@ describe('GET /api/my-prs/waiting', () => {
     const myPrId = await createPr(repoId, 1, ME_GITHUB_ID)
     await createReviewRequest(myPrId, REV1_GITHUB_ID, new Date())
 
-    // rev2 has exactly 3 open requests
+    // rev2 has exactly 3 open requests (well below threshold)
     for (let i = 20; i < 23; i++) {
       const extraPrId = await createPr(otherRepoId, i, REV3_GITHUB_ID)
       await createReviewRequest(extraPrId, REV2_GITHUB_ID, new Date())
     }
-    await createReviewRequest(myPrId, REV2_GITHUB_ID, new Date())
 
     const res = await request(app)
       .get('/api/my-prs/waiting')
@@ -168,14 +167,10 @@ describe('GET /api/my-prs/waiting', () => {
     const reviewers = items[0].reviewers
     const r1 = reviewers.find((r) => r.login === 'rev1')!
     const r2 = reviewers.find((r) => r.login === 'rev2')!
-    // rev1 has 4 open requests (this PR + 3 others on accessible repos) → overloaded
-    expect(r1.openRequests).toBeGreaterThanOrEqual(4)
+    expect(r1.openRequests).toBeGreaterThanOrEqual(OVERLOAD_THRESHOLD)
     expect(r1.overloaded).toBe(true)
-    // rev2 has 3 open requests on other PRs + 1 on this PR = 4 total
-    // But we seeded 3 extra + 1 on myPr = 4 → also overloaded.
-    // Let's re-check: we want exactly 3 for rev2, so only add 2 extra.
-    // This test seeds 3 extra for rev2; correct the expectation.
-    expect(r2.openRequests).toBeGreaterThanOrEqual(3)
+    expect(r2.openRequests).toBe(3)
+    expect(r2.overloaded).toBe(false)
   })
 
   it('US-21 AC2b: reviewer with exactly 3 open requests → overloaded false', async () => {

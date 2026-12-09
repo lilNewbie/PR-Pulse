@@ -3,6 +3,7 @@ import request from 'supertest'
 import app from '../server/src/app'
 import pool from '../server/src/db/pool'
 import { encrypt } from '../server/src/lib/crypto'
+import { OVERLOAD_THRESHOLD } from '../server/src/lib/constants'
 import type { BottleneckResponse, Role } from 'shared'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -154,22 +155,22 @@ describe('US-18 GET /api/team/bottlenecks', () => {
     expect(body.totals).toEqual({ openPrs: 8, openRequests: 8, stalePrs: 0 })
   })
 
-  it('US-18 AC2: 4 open requests is overloaded; exactly 3 is not', async () => {
-    for (let i = 0; i < 4; i++) {
+  it('US-18 AC2: OVERLOAD_THRESHOLD open requests is overloaded; one below is not', async () => {
+    for (let i = 0; i < OVERLOAD_THRESHOLD; i++) {
       await createPr(sandbox, { requestedReviewers: [{ user: reviewerA, waitHours: i + 1 }] })
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < OVERLOAD_THRESHOLD - 1; i++) {
       await createPr(sandbox, { requestedReviewers: [{ user: reviewerB, waitHours: i + 1 }] })
     }
     const res = await getBottlenecks()
     expect(res.status).toBe(200)
     const body = res.body as BottleneckResponse
     expect(body.reviewers.find((r) => r.login === reviewerA.login)).toMatchObject({
-      openRequests: 4,
+      openRequests: OVERLOAD_THRESHOLD,
       overloaded: true,
     })
     expect(body.reviewers.find((r) => r.login === reviewerB.login)).toMatchObject({
-      openRequests: 3,
+      openRequests: OVERLOAD_THRESHOLD - 1,
       overloaded: false,
     })
     expect(body.reviewers.find((r) => r.login === reviewerZero.login)).toMatchObject({
