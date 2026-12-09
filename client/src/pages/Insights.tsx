@@ -406,6 +406,67 @@ function WaitingOnSection({ items, myPrs }: { items: WaitingOnItem[]; myPrs: PrS
   )
 }
 
+// ── Release blockers section ──────────────────────────────────────────────────
+
+function ReleaseBlockersSection({ items }: { items: QueueItem[] }) {
+  const blockers = items.filter((item) => item.isReleaseBlocker)
+
+  if (blockers.length === 0) {
+    return (
+      <section className="insights-card" style={{ marginTop: '0.75rem' }}>
+        <h3>🔒 Release blockers</h3>
+        <p className="insights-card-sub">PRs in your review queue flagged as release blockers</p>
+        <p className="text-muted" style={{ padding: '0.5rem 0' }}>No release blockers in your queue.</p>
+      </section>
+    )
+  }
+
+  return (
+    <section className="insights-card" style={{ marginTop: '0.75rem', borderLeft: '3px solid var(--red)' }}>
+      <h3>🔒 Release blockers <span className="badge badge-danger" style={{ marginLeft: 8, fontSize: 13 }}>{blockers.length}</span></h3>
+      <p className="insights-card-sub">PRs in your review queue flagged as release blockers</p>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="queue-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Title</th>
+              <th>Repo · Author</th>
+              <th>Waiting</th>
+            </tr>
+          </thead>
+          <tbody>
+            {blockers.map((item) => (
+              <tr key={item.id} className="queue-row--blocker">
+                <td className="queue-rank-cell">
+                  <span className="rank-badge">{item.position}</span>
+                </td>
+                <td className="queue-title-cell">
+                  <a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                  <div className="queue-flags">
+                    {item.flags.stale && <span className="badge badge-warn">Stale</span>}
+                    {item.flags.conflict === 'yes' && <span className="badge badge-danger">Conflict</span>}
+                    {item.flags.behindBy > 0 && <span className="badge badge-warn">Behind {item.flags.behindBy}</span>}
+                  </div>
+                </td>
+                <td className="queue-meta-cell">
+                  <span className="queue-mono">{item.repo}</span>
+                  <span className="queue-author">@{item.authorLogin}</span>
+                </td>
+                <td>
+                  <span className={`wait-pill wait-pill--${waitSeverity(item.waitingHours)}`}>
+                    ⏱ {item.waitingHours}h
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
 // ── InsightsView ─────────────────────────────────────────────────────────────
 
 export interface InsightsData {
@@ -538,6 +599,11 @@ export function InsightsView({ data }: { data: InsightsData }) {
       {/* ── Waiting on reviewers (all roles) ── */}
       {data.waitingOn !== null && (
         <WaitingOnSection items={data.waitingOn} myPrs={data.myPrs} />
+      )}
+
+      {/* ── Release blockers in queue (Reviewer + Lead) ── */}
+      {data.queue !== null && (
+        <ReleaseBlockersSection items={data.queue} />
       )}
 
       {/* ── Recent stale PRs (Lead only) ── */}
