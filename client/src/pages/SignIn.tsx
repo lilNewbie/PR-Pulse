@@ -8,10 +8,17 @@ export default function SignIn() {
     <div className="signin-wrap">
       <div className="signin-card">
         <div className="signin-logo">
-          <span className="nav-logo-dot" />
+          <span className="signin-logo-dot" />
           <h1>PR Pulse</h1>
         </div>
-        <p className="signin-tagline">Code review queue tracker</p>
+        <p className="signin-tagline">Code review queue tracker for engineering teams</p>
+        <ul className="signin-features">
+          <li className="signin-feature-chip">Ranked review queue</li>
+          <li className="signin-feature-chip">PR size nudges</li>
+          <li className="signin-feature-chip">Expertise map</li>
+          <li className="signin-feature-chip">Knowledge silos</li>
+          <li className="signin-feature-chip">Deployment tracking</li>
+        </ul>
         {cancelled && <p className="signin-error">Sign-in was cancelled.</p>}
         <a href="/auth/github/login" className="btn-github">
           <svg height="18" width="18" viewBox="0 0 16 16" fill="currentColor">
