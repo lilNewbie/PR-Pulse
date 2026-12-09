@@ -75,6 +75,7 @@ export default function WaitingOn({ pr }: { pr: PrSummary }) {
 
   return (
     <div className="waiting-on">
+      <span className="waiting-on-label">Waiting on</span>
       {item.reviewers.map((r) => (
         <ReviewerRow key={r.login} r={r} />
       ))}
