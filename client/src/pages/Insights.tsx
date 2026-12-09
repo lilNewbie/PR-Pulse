@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { BottleneckResponse, DeploymentSummary, MyPrsResponse, PrSummary, QueueItem, QueueResponse, Role } from 'shared'
+import type { BottleneckResponse, DeploymentSummary, MyPrsResponse, PrSummary, QueueItem, QueueResponse, Role, WaitingOnItem } from 'shared'
 import { apiFetch } from '../api/client'
 import { useMe } from '../hooks/useMe'
 import {
@@ -30,13 +30,13 @@ import {
 } from './insightsData'
 import './Insights.css'
 
-const SERIES  = '#3987e5'
-const FAILED  = '#d03b3b'
-const OVERLOAD = '#e06c3a'
-const PENDING = '#6e7681'
-const GRID    = '#30363d'
-const MUTED   = '#8b949e'
-const SURFACE = '#161b22'
+const SERIES  = '#2563EB'
+const FAILED  = '#DC2626'
+const OVERLOAD = '#EA580C'
+const PENDING = '#94A3B8'
+const GRID    = '#E2E8F0'
+const MUTED   = '#64748B'
+const SURFACE = '#FFFFFF'
 
 const DEPLOY_SERIES = [
   { key: 'success', label: '✓ Succeeded', color: SERIES },
@@ -324,11 +324,94 @@ function TotalsRow({ totals }: { totals: BottleneckResponse['totals'] }) {
   )
 }
 
+// ── Waiting On section ────────────────────────────────────────────────────────
+
+function waitSeverity(hours: number) {
+  if (hours >= 72) return 'critical'
+  if (hours >= 24) return 'high'
+  if (hours >= 4)  return 'mid'
+  return 'low'
+}
+
+function WaitingOnSection({ items, myPrs }: { items: WaitingOnItem[]; myPrs: PrSummary[] | null }) {
+  const prMap = new Map((myPrs ?? []).map((pr) => [pr.id, pr]))
+  const nonDraft = items.filter((item) => {
+    const pr = prMap.get(item.prId)
+    return !pr?.isDraft
+  })
+
+  if (nonDraft.length === 0) {
+    return (
+      <section className="insights-card" style={{ marginTop: '0.75rem' }}>
+        <h3>Waiting on reviewers</h3>
+        <p className="insights-card-sub">Your open PRs and their pending reviewers</p>
+        <p className="text-muted" style={{ padding: '0.5rem 0' }}>No open PRs waiting on a reviewer — nice work.</p>
+      </section>
+    )
+  }
+
+  return (
+    <section className="insights-card" style={{ marginTop: '0.75rem' }}>
+      <h3>Waiting on reviewers</h3>
+      <p className="insights-card-sub">Your open PRs and their pending reviewers</p>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="queue-table">
+          <thead>
+            <tr>
+              <th>PR</th>
+              <th>Reviewers waiting</th>
+            </tr>
+          </thead>
+          <tbody>
+            {nonDraft.map((item) => {
+              const pr = prMap.get(item.prId)
+              return (
+                <tr key={item.prId}>
+                  <td style={{ maxWidth: 320 }}>
+                    {pr ? (
+                      <a href={pr.url} target="_blank" rel="noreferrer">{pr.title}</a>
+                    ) : (
+                      <span className="queue-mono">PR #{item.prId}</span>
+                    )}
+                    {pr && <div className="queue-mono" style={{ marginTop: 2 }}>{pr.repo} #{pr.number}</div>}
+                  </td>
+                  <td>
+                    {item.noReviewerRequested ? (
+                      <span className="text-muted">No reviewer requested</span>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {item.reviewers.map((r) => (
+                          <span key={r.login} style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <span className="reviewer-login">@{r.login}</span>
+                            <span className={`wait-pill wait-pill--${waitSeverity(r.waitingHours)}`}>
+                              ⏱ {r.waitingHours}h
+                            </span>
+                            {r.overloaded && (
+                              <span className="overload-tag">
+                                <span className="overload-icon">⚠</span> Overloaded
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
 // ── InsightsView ─────────────────────────────────────────────────────────────
 
 export interface InsightsData {
   queue: QueueItem[] | null
   myPrs: PrSummary[] | null
+  waitingOn: WaitingOnItem[] | null
   deployDays: DeployDay[] | null
   bottlenecks: BottleneckResponse | null
   warnings: string[]
@@ -452,6 +535,11 @@ export function InsightsView({ data }: { data: InsightsData }) {
         )}
       </div>
 
+      {/* ── Waiting on reviewers (all roles) ── */}
+      {data.waitingOn !== null && (
+        <WaitingOnSection items={data.waitingOn} myPrs={data.myPrs} />
+      )}
+
       {/* ── Recent stale PRs (Lead only) ── */}
       {bottlenecks && (
         <section className="insights-card" style={{ marginTop: '0.75rem' }}>
@@ -483,8 +571,9 @@ type Repo = { id: number; fullName: string }
 export async function loadInsights(role: Role, repos: Repo[], repoName: string | null, now: Date): Promise<InsightsData> {
   const repoId = repoName === null ? null : repos.find((r) => r.fullName === repoName)?.id ?? null
 
-  const [myPrs, queue, deployments, bottlenecks] = await Promise.all([
+  const [myPrs, waitingOn, queue, deployments, bottlenecks] = await Promise.all([
     settle(apiFetch<MyPrsResponse>('/api/my-prs').then((r) => r.items)),
+    settle(apiFetch<WaitingOnItem[]>('/api/my-prs/waiting')),
     role === 'pr_author' ? null : settle(apiFetch<QueueResponse>('/api/queue').then((r) => r.items)),
     role === 'lead'
       ? Promise.all(
@@ -517,6 +606,7 @@ export async function loadInsights(role: Role, repos: Repo[], repoName: string |
 
   return {
     myPrs: myPrs.ok ? inRepo(myPrs.value, repoName) : null,
+    waitingOn: waitingOn.ok ? waitingOn.value : null,
     queue: queue && queue.ok ? inRepo(queue.value, repoName) : null,
     deployDays,
     bottlenecks: bottlenecks && bottlenecks.ok ? bottlenecks.value : null,
