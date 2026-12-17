@@ -1,7 +1,13 @@
 # PR Pulse
 
 **Group 8 — Software Engineering I (CS-GY 6063), Section I2**
-Alan Jacob Anil · Kaushik Alaguvadivel Ramya · Mandaar Pawar · Mallikarjun Hatti
+Alan Jacob Anil - aj4685
+
+Kaushik Alaguvadivel Ramya - ka3655
+
+Mandaar Pawar - mp7848
+
+Mallikarjun Hatti -- mh8674
 
 Tracks which pull requests are waiting on your review, ranked by how long they have waited, and flags your own PRs that are stale, conflicting or behind main. It also knows your team: who knows which code, who is busy, which changes are risky, and which approved PRs have been forgotten.
 
