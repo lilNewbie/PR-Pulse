@@ -1,8 +1,12 @@
 # PR Pulse
 
+**Group 8 — Software Engineering I (CS-GY 6063), Section I2**
+Alan Jacob Anil · Kaushik Alaguvadivel Ramya · Mandaar Pawar · Mallikarjun Hatti
+
 Tracks which pull requests are waiting on your review, ranked by how long they have waited, and flags your own PRs that are stale, conflicting or behind main. It also knows your team: who knows which code, who is busy, which changes are risky, and which approved PRs have been forgotten.
 
 - Staging: https://pr-pulse-443w.onrender.com
+- Final slides: <!-- TODO: add slides link here -->
 - Full setup guide (OAuth apps, webhooks, staging): [docs/setup.md](docs/setup.md)
 
 ## What it does
@@ -101,3 +105,51 @@ npm run lint && npm run typecheck && npm test
 ```
 
 Tests run against the Docker Postgres database and mock GitHub with nock.
+
+## Product backlog
+
+Stories from all sprints. **Done** means the feature is live at the staging URL; **Not done** lists the reason.
+
+| ID | Story | Status |
+| --- | --- | --- |
+| US-01 | Sign in with GitHub | ✅ Done |
+| US-02 | Keep queue current after a review (webhooks) | ✅ Done |
+| US-03 | Disconnect a repository | ❌ Not done |
+| US-04 | Release-blocker label and queue badge | ✅ Done |
+| US-05 | Connect a repository | ✅ Done |
+| US-06 | Manage team roles | ✅ Done |
+| US-07 | Ranked review queue (wait time + lines changed) | ✅ Done |
+| US-08 | Stale PR flag | ✅ Done |
+| US-09 | Conflict and behind-main flags | ✅ Done |
+| US-10 | Recover from missed webhooks (scheduled sync) | ❌ Not done — code is complete; cron job is not scheduled on Render |
+| US-11 | Reviewer suggestions (who to ask for review) | ✅ Done |
+| US-12 | Subscribe to deploy events and trace a regression to its PRs | ✅ Done |
+| US-13 | Deployment history | ✅ Done |
+| US-14 | Export bottleneck data (JSON) | ❌ Not done |
+| US-15 | Explain reviewer expertise per code area | ✅ Done |
+| US-16 | Record a manual deployment | ❌ Not done — API complete; no UI page |
+| US-18 | Team bottleneck view | ✅ Done |
+| US-19 | Load-aware reviewer suggestions | ✅ Done |
+| US-20 | Dismiss a suggestion | ✅ Done |
+| US-21 | See who my PR is waiting on | ✅ Done |
+| US-22 | Regression hotspots badge | ✅ Done |
+| US-23 | Batch related reviews (group by area) | ✅ Done |
+| US-24 | PR size nudge | ❌ Not done — component built; not mounted on My PRs page |
+| US-25 | Busy-status awareness in suggestions | ✅ Done |
+| US-26 | Who to ask, before you request a reviewer | ✅ Done |
+| US-27 | Forgotten approved PRs | ❌ Not done — Lead view works; My PRs section not shown |
+| US-28 | Knowledge-silo map | ✅ Done |
+| US-29 | Grow PR Authors into Reviewers (practice reviews + promote) | ✅ Done |
+| US-30 | Ownership drift | ✅ Done |
+| T-1 | Review-request event log (no UI, technical) | ✅ Done |
+| US-31 | `prpulse next` CLI (stretch) | ❌ Not done |
+
+23 user stories delivered (70 of 90 planned points across Sprints 3–5).
+
+## AI use
+
+Claude Code (Anthropic) was used as a coding assistant throughout the project. All feature requirements, architecture decisions, and design choices were made solely by the team. Claude was used to help implement features, write tests, and debug within the design we specified.
+
+## License
+
+MIT
