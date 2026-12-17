@@ -6,7 +6,7 @@ Alan Jacob Anil · Kaushik Alaguvadivel Ramya · Mandaar Pawar · Mallikarjun Ha
 Tracks which pull requests are waiting on your review, ranked by how long they have waited, and flags your own PRs that are stale, conflicting or behind main. It also knows your team: who knows which code, who is busy, which changes are risky, and which approved PRs have been forgotten.
 
 - Staging: https://pr-pulse-443w.onrender.com
-- Final slides: <!-- TODO: add slides link here -->
+- Final slides: https://docs.google.com/presentation/d/1uP5As4MNhpzLuq3nP-5-j5XVF7qBHWKx/
 - Full setup guide (OAuth apps, webhooks, staging): [docs/setup.md](docs/setup.md)
 
 ## What it does
