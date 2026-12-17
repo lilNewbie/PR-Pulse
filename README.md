@@ -39,6 +39,45 @@ All of these describe team risk, not individual performance. Each section loads 
 ### Where the data comes from
 GitHub webhooks keep PRs, reviews and review requests current, and a PR's check results are re-read whenever the PR changes. A scheduled sync catches anything a webhook missed, re-reads check results and refreshes everyone's GitHub "Busy" status (at most once an hour per person). Run it with `npx tsx --env-file .env server/src/jobs/sync.ts`.
 
+## Architecture
+
+Layered client-server with event-driven input from GitHub. One backend codebase runs as two processes — the API server and the scheduled sync job — backed by a single Postgres database.
+
+![Component diagram](diagrams/diagram-1-components.png)
+
+| Component | Responsibility |
+| --- | --- |
+| Web Client | React + Vite SPA. No business rules or permission checks. |
+| REST Routes + Auth Middleware | Checks the session and the user's role on every request before any module runs. |
+| Auth Module | GitHub OAuth sign-in, sessions, encrypted token storage. |
+| Team & Repo Module | Connect repos, create webhooks, change roles. |
+| Queue Module | Ranks the review queue by wait time, then lines changed. |
+| Flags Module | Stale, merge-conflict and behind-main flags (pure functions, no DB). |
+| Suggestions Module | Load-aware reviewer suggestions based on file-touch history. |
+| Waiting Module | Which reviewers each of your PRs is waiting on. |
+| Hotspots Module | Risky-area badges for files shipped in a failed deploy. |
+| Team Module | Silos, forgotten PRs, ownership drift, growth (Lead-only). |
+| Deployments Module | Records deploys and traces a regression back to its PRs. |
+| Webhook Receiver | Verifies signature, deduplicates deliveries, hands off to PR Sync Service. |
+| PR Sync Service | The only writer of PR data: webhooks, initial sync, 15-minute sync. |
+| Data Access Layer | All SQL, in `server/src/db/`. Filters every PR query through `repo_access`. |
+
+**Key rules enforced by the architecture:**
+- Permission checks happen only in middleware (`requireSession`, `requireRole`).
+- Only `server/src/sync/` writes `pull_requests`, `reviews`, `review_requests`, and `checks_state`.
+- Ranking and flag logic are pure functions — no database or HTTP calls inside them.
+- GitHub tokens are AES-256-GCM encrypted at rest; never logged or returned by the API.
+
+### Deployment
+
+![Deployment diagram](diagrams/diagram-2-deployment.png)
+
+Staging auto-deploys from `main` on Render (free tier). The app is configured in `render.yaml`.
+
+### Data model
+
+![ER diagram](diagrams/diagram-3-er.png)
+
 ## Run it locally (fresh clone)
 
 You need Node.js and npm, Docker Desktop (running), a GitHub account with access to `pr-pulse-test/sandbox`, and the local OAuth app credentials from the team password manager.
